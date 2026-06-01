@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 
 from zeeguu.core.model.db import db
 from zeeguu.core.model.caption import Caption
@@ -285,22 +286,66 @@ class Video(db.Model):
             result_dict["published_time"] = datetime_to_json(self.published_time)
 
         if with_content:
-            from zeeguu.core.mwe import tokenize_for_reading
+            from zeeguu.core.mwe import enrich_tokens_with_mwe, tokenize_for_reading
+            from zeeguu.core.model.caption_tokenization_cache import (
+                CaptionTokenizationCache,
+            )
+            from zeeguu.core.tokenization import TOKENIZER_MODEL, get_tokenizer
+
+            # Stanza tokenization is by far the slowest piece of this method --
+            # for a 16-min auto-captioned video, the uncached path was ~2s
+            # spread across hundreds of Stanza calls. Batch-load the cache so
+            # the typical (warm-cache) request does zero tokenization work, and
+            # on cache miss batch all uncached captions into one tokenizer call.
+            caption_ids = [c.id for c in self.captions]
+            cached = CaptionTokenizationCache.get_many(db.session, caption_ids)
+
+            tokenized_by_caption_id = {}
+            uncached = []
+            for caption in self.captions:
+                cache_json = cached.get(caption.id)
+                if cache_json:
+                    tokenized_by_caption_id[caption.id] = json.loads(cache_json)
+                else:
+                    uncached.append(caption)
+
+            populated_any = False
+            if uncached:
+                tokenizer = get_tokenizer(self.language, TOKENIZER_MODEL)
+                texts = [c.get_content() for c in uncached]
+                if hasattr(tokenizer, "tokenize_batch"):
+                    raw_results = tokenizer.tokenize_batch(texts, flatten=False)
+                else:
+                    raw_results = [
+                        tokenizer.tokenize_text(t, flatten=False) for t in texts
+                    ]
+
+                for caption, raw_tokens in zip(uncached, raw_results):
+                    enriched = enrich_tokens_with_mwe(
+                        raw_tokens, self.language.code, mode="stanza"
+                    )
+                    tokenized_by_caption_id[caption.id] = enriched
+                    row = CaptionTokenizationCache.find_or_create(
+                        db.session, caption.id, tokenized_text=json.dumps(enriched)
+                    )
+                    if row is not None:
+                        populated_any = True
 
             result_dict["captions"] = [
                 {
                     "time_start": caption.time_start / 1000,  # convert to seconds
                     "time_end": caption.time_end / 1000,
                     "text": caption.get_content(),
-                    "tokenized_text": tokenize_for_reading(
-                        caption.get_content(), self.language, mode="stanza"
-                    ),
+                    "tokenized_text": tokenized_by_caption_id[caption.id],
                     "context_identifier": ContextIdentifier(
                         ContextType.VIDEO_CAPTION, video_caption_id=caption.id
                     ).as_dictionary(),
                 }
                 for caption in self.captions
             ]
+
+            if populated_any:
+                db.session.commit()
 
             result_dict["tokenized_title"] = {
                 "tokens": tokenize_for_reading(self.title, self.language, mode="stanza"),

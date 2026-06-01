@@ -9,11 +9,11 @@ Two modes:
 
   --language CODE Re-tokenize everything cached in one language, regardless
                   of age. Use after a change to tokenization itself -- an MWE
-                  rule, a lexicon entry, a parser upgrade. Covers all five
+                  rule, a lexicon entry, a parser upgrade. Covers all six
                   token caches; see zeeguu/core/tokenization/retokenize.py.
 
-The age sweep only touches articles; the first reader of each one pays the
-usual tokenization cost.
+The age sweep touches articles and video captions; the first reader of each one
+pays the usual tokenization cost.
 
 Usage:
     python -m tools.cleanup_tokenization_cache [--days N]
@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from zeeguu.api.app import create_app_for_scripts
 from zeeguu.core.model import db
 from zeeguu.core.model.article_tokenization_cache import ArticleTokenizationCache
+from zeeguu.core.model.caption_tokenization_cache import CaptionTokenizationCache
 
 app = create_app_for_scripts()
 app.app_context().push()
@@ -49,7 +50,7 @@ def retokenize_language(code, dry_run):
         return
 
     retokenize.clear_rebuildable(db.session, language)
-    print("Articles, pasted texts and lesson dialogues cleared; they re-tokenize on next read.")
+    print("Articles, video captions, pasted texts and lesson dialogues cleared; they re-tokenize on next read.")
     for what, run in (
         ("Bookmark contexts", retokenize.retokenize_bookmark_contexts),
         ("Level-adapted texts", retokenize.retokenize_level_adapted),
@@ -74,8 +75,11 @@ def main():
         return
 
     print(f"Deleting tokenization cache entries older than {args.days} days...")
-    deleted = ArticleTokenizationCache.delete_older_than(db.session, days=args.days)
-    print(f"Done. Deleted {deleted} entries.")
+    deleted_articles = ArticleTokenizationCache.delete_older_than(db.session, days=args.days)
+    deleted_captions = CaptionTokenizationCache.delete_older_than(db.session, days=args.days)
+    print(
+        f"Done. Deleted {deleted_articles} article entries and {deleted_captions} caption entries."
+    )
 
 
 if __name__ == "__main__":
