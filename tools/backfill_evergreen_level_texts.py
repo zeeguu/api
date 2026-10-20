@@ -146,7 +146,7 @@ def ask_llm(article, provider):
         article["title"],
         article["content"],
         article["language_code"],
-        simplification_provider=provider,
+        provider=provider,
     )
 
 
