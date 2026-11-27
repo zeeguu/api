@@ -12,18 +12,29 @@ UNNATURAL = {"line": 7, "text": "Man: Sådan.", "kind": "unnatural", "issue": "s
 TRANSLATION = {"line": 0, "text": None, "kind": "translation", "issue": "not 'how'"}
 
 
-def run(verdicts, context="Sådan bruger en ekspert mindre tid på sin telefon", pair_is_wrong=True):
+def marked(n, answers=8):
+    """A v7 script, the nth the fake model wrote: one marker per answer."""
+    return "TeacherL2: Sådan\n" + "".join(
+        f"Teacher: Say, this is how {n}.\nMan: Sådan {n}. [answer]\n" for _ in range(answers)
+    ).strip()
+
+
+def run(verdicts, context="Sådan bruger en ekspert mindre tid på sin telefon", pair_is_wrong=True,
+        scripts=marked):
     """Generate with the LLM and the checker replaced; returns the result (or
-    the exception) and the prompts the generator was given."""
+    the exception) and the prompts the generator was given. scripts(n): the
+    nth script the model writes."""
     prompts = []
+    run.judged_scripts = []
 
     def generate(prompt, **kwargs):
         prompts.append(prompt)
-        return f"script {len(prompts)}", "fake-model"
+        return scripts(len(prompts)), "fake-model"
 
     judged = iter(verdicts)
 
     def judge(service, lesson):
+        run.judged_scripts.append(lesson.script)
         verdict = next(judged)
         if isinstance(verdict, Exception):
             raise verdict
@@ -53,20 +64,20 @@ def run(verdicts, context="Sådan bruger en ekspert mindre tid på sin telefon",
 
 def test_a_passing_script_is_kept_and_the_prompt_carries_the_sentence():
     result, prompts = run([[]])
-    assert result.script == "script 1"
-    assert result.prompt_version == "meaning_lesson-v6"
+    assert result.marked == marked(1)
+    assert result.prompt_version == "meaning_lesson-v7"
     assert '"Sådan bruger en ekspert mindre tid på sin telefon"' in prompts[0]
 
 
 def test_minor_problems_do_not_block():
     result, prompts = run([[UNNATURAL]])
-    assert result.script == "script 1"
+    assert result.marked == marked(1)
     assert len(prompts) == 1
 
 
 def test_a_failing_script_is_rewritten_with_the_findings():
     result, prompts = run([[SENSE], []])
-    assert result.script == "script 2"
+    assert result.marked == marked(2)
     assert "Woman: Sådan gør du det?: how is hvordan" in prompts[1]
 
 
@@ -85,7 +96,7 @@ def test_a_confirmed_wrong_pair_is_refused_without_a_rewrite():
 
 def test_an_unconfirmed_pair_complaint_is_rewritten_like_any_problem():
     result, prompts = run([[TRANSLATION], []], pair_is_wrong=False)
-    assert result.script == "script 2"
+    assert result.marked == marked(2)
     assert run.pair_asked == ["Sådan"]
 
 
@@ -106,7 +117,7 @@ def test_without_a_sentence_a_pair_complaint_cannot_be_confirmed():
 
 def test_an_unavailable_checker_lets_the_script_through():
     result, _ = run([Exception("DeepSeek API timeout")])
-    assert result.script == "script 1"
+    assert result.marked == marked(1)
 
 
 def test_without_a_sentence_the_prompt_says_so():
@@ -123,3 +134,20 @@ def test_a_refusal_to_write_reaches_the_caller_as_itself():
     with patch.object(script_generator, "generate_script_in_languages", decline):
         with pytest.raises(script_generator.NotAScript):
             generate_lesson_script("amenaza", "hot", "es", "en", context="La amenaza es real.")
+
+
+def test_the_stored_script_is_the_expansion_and_the_check_reads_it():
+    # The check reads what is said, as it read v6's scripts: each answer
+    # after its time to answer, said twice, and no [answer] it might quote
+    result, _ = run([[]])
+    assert "[answer]" not in result.script
+    assert result.script.count("Man: Sådan 1. [3 seconds]") == 16
+    assert "TeacherL2: Sådan [1 seconds]" in result.script
+    assert run.judged_scripts == [result.script]
+
+
+def test_a_script_without_its_markers_is_rewritten_before_it_is_checked():
+    result, prompts = run([[]], scripts=lambda n: marked(n, answers=0 if n == 1 else 8))
+    assert result.marked == marked(2)
+    assert "only 0 lines end with [answer]" in prompts[1]
+    assert len(run.judged_scripts) == 1

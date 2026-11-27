@@ -59,6 +59,11 @@ class AudioLessonMeaning(db.Model):
     # daily lesson segments that already reference it keep playing as before.
     deprecated_at = Column(DateTime, nullable=True)
 
+    # The script as the model wrote it, with [answer] markers (meaning_lesson
+    # v7, lesson_script); `script` is its expansion at the default pace. NULL
+    # for lessons from before v7, which are said as they are, at no other pace.
+    marked_script = Column(Text, nullable=True)
+
     def __init__(
         self,
         meaning,

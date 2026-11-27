@@ -348,6 +348,8 @@ class DailyLessonGenerator:
             ai_generator=_ai_generator_for(generated),
             variety=voice_variety,
         )
+        # As for a dialogue: the marked script it was expanded from (v7)
+        audio_lesson_meaning.marked_script = generated.marked
         db.session.add(audio_lesson_meaning)
         db.session.flush()  # Get the ID
 
