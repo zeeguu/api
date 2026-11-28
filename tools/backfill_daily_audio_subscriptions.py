@@ -22,7 +22,8 @@ app.app_context().push()
 
 from zeeguu.core.model import User, Language, UserPreference, DailyAudioSubscription
 
-TYPE_PREFIX = UserPreference.DAILY_AUDIO_LESSON_TYPE_PREFIX
+TYPE_PREFIX = "daily_audio_lesson_type_"
+SUGGESTION_PREFIX = "daily_audio_lesson_suggestion_"
 VALID_TYPES = ("three_words_lesson", "topic", "situation")
 
 type_prefs = UserPreference.query.filter(
@@ -53,9 +54,7 @@ for pref in type_prefs:
         skipped_exists += 1
         continue
 
-    raw_suggestion = UserPreference.get(
-        user, UserPreference.daily_audio_lesson_suggestion_key(lang_code)
-    )
+    raw_suggestion = UserPreference.get(user, f"{SUGGESTION_PREFIX}{lang_code}")
     raw_suggestion = (raw_suggestion or "").strip() or None
 
     print(f"  + user {user.id} [{language.code}] {lesson_type}: {raw_suggestion or '-'}")
