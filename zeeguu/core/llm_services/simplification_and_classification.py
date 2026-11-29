@@ -26,6 +26,7 @@ from zeeguu.core.language.generate_in_language import (
 )
 from zeeguu.core.model.article import Article
 from zeeguu.core.model.url import Url
+from .deepseek_client import DeepSeekAPIError, deepseek_chat
 from .haiku_client import HAIKU_MODEL, haiku_completion_or_raise
 from .prompts.level_simplification import text_with_paragraphs
 from .prompts.article_simplification import (
@@ -293,24 +294,6 @@ def _deepseek_stop_that_fired(result, finish_reason, stop):
     return None
 
 
-def _post_deepseek(prompt, model_name, api_key, max_tokens, stop, timeout):
-    return requests.post(
-        "https://api.deepseek.com/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": model_name,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": models.output_tokens(model_name, max_tokens),
-            "temperature": 0.1,
-            **({"stop": stop} if stop else {}),
-        },
-        timeout=timeout,
-    )
-
-
 def _call_simplification_llm(
     prompt, provider, api_key, max_tokens, timeout=180, stop=None
 ):
@@ -326,20 +309,27 @@ def _call_simplification_llm(
     if provider == "deepseek":
         model_name = models.DEEPSEEK_GENERAL
         try:
-            response = _post_deepseek(prompt, model_name, api_key, max_tokens, stop, timeout)
+            reply = deepseek_chat(
+                [{"role": "user", "content": prompt}],
+                api_key=api_key,
+                model=model_name,
+                max_tokens=max_tokens,
+                temperature=0.1,
+                timeout=timeout,
+                stop=stop,
+            )
         except requests.exceptions.ConnectionError as e:
             # Could not reach DeepSeek at all (includes ConnectTimeout). A
             # ReadTimeout (reached, but slow to answer) is not a ConnectionError
             # and is left as-is: see the Anthropic branch below.
             raise ProviderUnavailable(f"DEEPSEEK unreachable: {e}") from e
-        if response.status_code != 200:
-            message = f"DEEPSEEK API error: {response.status_code} - {response.text}"
-            if _is_provider_unavailable(response.status_code, response.text):
-                raise ProviderUnavailable(message)
-            raise Exception(message)
-        choice = response.json()["choices"][0]
-        result = (choice["message"]["content"] or "").strip()
-        fired = _deepseek_stop_that_fired(result, choice.get("finish_reason"), stop)
+        except DeepSeekAPIError as e:
+            message = f"DEEPSEEK API error: {e.status_code} - {e.body}"
+            if _is_provider_unavailable(e.status_code, e.body):
+                raise ProviderUnavailable(message) from e
+            raise Exception(message) from e
+        result = reply.text.strip()
+        fired = _deepseek_stop_that_fired(result, reply.finish_reason, stop)
         if fired:
             result = f"{result}\n\n{fired}".strip()
     else:  # anthropic
@@ -1562,6 +1552,46 @@ def create_user_specific_simplified_version(session, article, target_level):
         return None
 
 
+def translate_and_adapt(
+    title: str,
+    content: str,
+    source_language: str,
+    target_language: str,
+    target_level: str = "B1",
+):
+    """Translate an article into target_language, then simplify it to target_level.
+
+    Two steps: a full translation (ArticleTranslationService.translate), then the
+    level simplifier that same-language articles get (SimplificationService.simplify_text).
+    One prompt that did both reached A1 by dropping facts and missed B1.
+    Measured 2026-10-31 on 16 uploads in 8 languages, A1 and B1, judged blind
+    by Claude Opus 5.5: level fit went from 3.7 to 4.3 (B1 from 2.8 to 4.7),
+    faithfulness from 3.4 to 4.1, and the paragraphs and headings of every
+    page were kept. DeepL then simplify ranked first most often, ahead of
+    DeepSeek then simplify (DeepL no longer translates articles: Google does).
+    Data and scripts: zeeguu-experiments, simplification/2026-10-30-markdown-input.
+
+    content may be Markdown (an upload's page) or plain text with paragraphs
+    separated by blank lines.
+
+    Returns: Dict with 'title', 'content' (HTML), 'summary' and 'model_name'
+    (the model that simplified it), or None if failed.
+    """
+    from zeeguu.core.llm_services.article_translation_service import (
+        ArticleTranslationService,
+    )
+    from zeeguu.core.llm_services.simplification_service import SimplificationService
+
+    translated = ArticleTranslationService().translate(
+        title, content, source_language, target_language
+    )
+    if not translated:
+        return None
+    return SimplificationService().simplify_text(
+        translated["title"], translated["content"], target_level, target_language
+    )
+
+
 def _translate_and_persist_derivative(
     session,
     *,
@@ -1590,7 +1620,6 @@ def _translate_and_persist_derivative(
     from zeeguu.core.model import Language
     from zeeguu.core.model.source import Source
     from zeeguu.core.model.source_type import SourceType
-    from zeeguu.core.llm_services.simplification_service import SimplificationService
 
     target_lang = None
     if validate_target_language_upfront:
@@ -1610,7 +1639,7 @@ def _translate_and_persist_derivative(
         return None
 
     try:
-        result = SimplificationService().translate_and_adapt(
+        result = translate_and_adapt(
             title=title,
             content=content,
             source_language=source_language_code,

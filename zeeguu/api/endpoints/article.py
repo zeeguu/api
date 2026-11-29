@@ -521,7 +521,9 @@ def translate_and_adapt_article():
     Returns:
         JSON with translated article data and fragments
     """
-    from zeeguu.core.llm_services.simplification_service import SimplificationService
+    from zeeguu.core.llm_services.simplification_and_classification import (
+        translate_and_adapt,
+    )
     from zeeguu.core.model.article import Article
     from zeeguu.core.content_retriever import download_and_parse
 
@@ -645,11 +647,7 @@ def translate_and_adapt_article():
         if not article_content or article_content.strip() == "":
             flask.abort(400, "Could not extract article content")
 
-        # Use the simplification service to translate and adapt
-        simplification_service = SimplificationService()
-
-        # Create a combined prompt for translation and adaptation
-        result = simplification_service.translate_and_adapt(
+        result = translate_and_adapt(
             title=article_title,
             content=article_content,
             source_language=source_language,

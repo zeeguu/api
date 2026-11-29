@@ -27,7 +27,7 @@ def _llm_output():
     # fragments would differ from the winner's and add a second set.
     calls = []
 
-    def translate_and_adapt(self, **kwargs):
+    def translate_and_adapt(**kwargs):
         calls.append(kwargs)
         n = len(calls)
         return {
@@ -75,8 +75,8 @@ def test_losing_the_insert_race_returns_the_winners_article(logged_in_client):
     translate_and_adapt, llm_calls = _llm_output()
 
     with mock.patch(
-        "zeeguu.core.llm_services.simplification_service."
-        "SimplificationService.translate_and_adapt",
+        "zeeguu.core.llm_services.simplification_and_classification."
+        "translate_and_adapt",
         translate_and_adapt,
     ):
         try:
@@ -130,8 +130,8 @@ def test_an_upload_whose_translated_url_is_too_long_gets_its_own_article(
     translate_and_adapt, llm_calls = _llm_output()
 
     with mock.patch(
-        "zeeguu.core.llm_services.simplification_service."
-        "SimplificationService.translate_and_adapt",
+        "zeeguu.core.llm_services.simplification_and_classification."
+        "translate_and_adapt",
         translate_and_adapt,
     ):
         try:

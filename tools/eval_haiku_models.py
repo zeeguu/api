@@ -222,9 +222,10 @@ def _install_model_switch(c_thinking_headroom):
 
     haiku_client._create = _create
 
-    # DeepSeek: the production paths call requests.post themselves (the module
-    # attribute, looked up at call time), so wrapping it records them without
-    # changing what they send or how they parse.
+    # DeepSeek: deepseek_client calls requests.post (the module attribute,
+    # looked up at call time), so wrapping it records every DeepSeek call
+    # without changing what they send or how they parse. The reply is streamed;
+    # reading it here first is fine, iter_content then replays what was read.
     import requests
 
     real_post = requests.post

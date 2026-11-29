@@ -18,13 +18,13 @@ from zeeguu.core.model.url import Url
 
 
 def _mock_llm(calls):
-    def translate_and_adapt(self, **kwargs):
+    def translate_and_adapt(**kwargs):
         calls.append(kwargs)
         return {"title": "Venezuela", "content": "Premier paragraphe.", "summary": "Résumé"}
 
     return mock.patch(
-        "zeeguu.core.llm_services.simplification_service."
-        "SimplificationService.translate_and_adapt",
+        "zeeguu.core.llm_services.simplification_and_classification."
+        "translate_and_adapt",
         translate_and_adapt,
     )
 
