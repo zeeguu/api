@@ -60,7 +60,7 @@ class WordRankDifficultyEstimator(DifficultyEstimatorStrategy):
         #remove punctuation
         words = [w for w in words if w not in string.punctuation]
         #remove digits (or dates)
-        words = [w for w in words if re.search("\d", w) == None]
+        words = [w for w in words if re.search(r"\d", w) is None]
 
         #translate tokens
         words_trans = words.copy()

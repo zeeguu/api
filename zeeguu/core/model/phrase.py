@@ -27,19 +27,16 @@ class Phrase(db.Model):
 
     db.UniqueConstraint(content, language_id)
 
-    IMPORTANCE_LEVEL_STEP = 1000
     IMPOSSIBLE_RANK = 1000000
-    IMPOSSIBLE_IMPORTANCE_LEVEL = IMPOSSIBLE_RANK / IMPORTANCE_LEVEL_STEP
 
     def __init__(self, word, language):
         self.content = word
         self.language = language
-        # rank is wordstats-derived and display-only (the importance bars). Word.stats()
-        # cold-loads the language frequency list (~3s, and once *per gunicorn worker*),
-        # so it must NOT run on the translation request path. It's computed in the
-        # background right after the phrase is committed -- see _calculate_rank_async,
-        # triggered from find_or_create. Until then rank is None (importance_level
-        # already treats None as 0).
+        # rank is wordstats-derived. Word.stats() cold-loads the language
+        # frequency list (~3s, and once *per gunicorn worker*), so it must NOT
+        # run on the translation request path. It's computed in the background
+        # right after the phrase is committed -- see _calculate_rank_async,
+        # triggered from find_or_create. Until then rank is None.
         self.rank = None
 
     def _compute_rank(self):
@@ -89,86 +86,54 @@ class Phrase(db.Model):
     def __eq__(self, other):
         return self.content == other.content and self.language == other.language
 
-    def importance_level(self):
-        """
-        Convert rank to importance level for display purposes.
-        Lower rank = higher importance (more frequent word)
-        Returns a number between 0 and 10 for visual representation.
-        """
-        if self.rank is None:
-            return 0
-        
-        # Convert rank to importance level (inverse relationship)
-        # Most common words (rank 1-10) get importance 10
-        # Less common words get lower importance
-        if self.rank <= 10:
-            return 10
-        elif self.rank <= 50:
-            return 9
-        elif self.rank <= 100:
-            return 8
-        elif self.rank <= 250:
-            return 7
-        elif self.rank <= 500:
-            return 6
-        elif self.rank <= 1000:
-            return 5
-        elif self.rank <= 2500:
-            return 4
-        elif self.rank <= 5000:
-            return 3
-        elif self.rank <= 10000:
-            return 2
-        elif self.rank <= 50000:
-            return 1
-        else:
-            return 0
-
-    # we use this in the bookmarks.html to show the importance of a word
-    def importance_level_string(self):
-        b = "|"
-        return b * self.importance_level()
-
     def ensure_rank_is_calculated(self):
         """
         Ensures that the rank is calculated for this phrase.
         If rank is None and this is a multi-word phrase, recalculate it.
         """
-        if self.rank is None:
-            words = self.content.split()
-            if len(words) > 1:
+        if self.rank is not None:
+            return
+
+        words = self.content.split()
+        if len(words) <= 1:
+            return
+
+        try:
+            ranks = []
+            for single_word in words:
                 try:
-                    ranks = []
-                    for single_word in words:
-                        try:
-                            rank = Word.stats(single_word, self.language.code).rank
-                            if rank is not None:
-                                ranks.append(rank)
-                        except:
-                            # If we can't get rank for a word, treat it as very rare
-                            ranks.append(self.IMPOSSIBLE_RANK)
-                    
-                    if ranks:
-                        # Take the highest rank (least frequent word)
-                        self.rank = max(ranks)
-                        
-                        # Use a separate session to avoid deadlocks
-                        from zeeguu.core.model import db
-                        from sqlalchemy.orm import sessionmaker
-                        
-                        # Create a new session for this update
-                        Session = sessionmaker(bind=db.engine)
-                        separate_session = Session()
-                        try:
-                            # Get the phrase in the separate session and update it
-                            phrase_to_update = separate_session.query(Phrase).filter(Phrase.id == self.id).first()
-                            if phrase_to_update:
-                                phrase_to_update.rank = self.rank
-                                separate_session.commit()
-                        finally:
-                            separate_session.close()
+                    rank = Word.stats(single_word, self.language.code).rank
+                    if rank is not None:
+                        ranks.append(rank)
                 except Exception:
-                    pass  # Keep rank as None if we can't calculate it
+                    # If we can't get rank for a word, treat it as very rare
+                    ranks.append(self.IMPOSSIBLE_RANK)
+
+            if not ranks:
+                return
+
+            # Take the highest rank (least frequent word)
+            self.rank = max(ranks)
+            self._persist_rank_in_separate_session(self.rank)
+        except Exception:
+            pass  # Keep rank as None if we can't calculate it
+
+    def _persist_rank_in_separate_session(self, rank):
+        """Persist rank in an isolated session to avoid deadlocks."""
+        from zeeguu.core.model import db
+        from sqlalchemy.orm import sessionmaker
+
+        Session = sessionmaker(bind=db.engine)
+        separate_session = Session()
+        try:
+            phrase_to_update = (
+                separate_session.query(Phrase).filter(Phrase.id == self.id).first()
+            )
+            if phrase_to_update:
+                phrase_to_update.rank = rank
+                separate_session.commit()
+        finally:
+            separate_session.close()
 
 
     @classmethod

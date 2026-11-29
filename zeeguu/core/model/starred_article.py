@@ -73,8 +73,7 @@ class StarredArticle(db.Model):
                     otherwise retrieve the existing object and update
 
                     in case of creation, the created object is incomplete
-
-        \ """
+        """
 
         language = Language.find(_language)
         url = Url.find_or_create(session, _url, _title)
