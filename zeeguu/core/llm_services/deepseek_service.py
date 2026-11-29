@@ -4,7 +4,6 @@ DeepSeek API service implementation
 
 import os
 import json
-import time
 import requests
 from typing import List, Dict, Optional
 
@@ -12,6 +11,7 @@ from .llm_service import LLMService
 from .prompts import example_sentence_fields, format_prompt, without_blanks, CURRENT_PROMPT_VERSION
 from zeeguu.core.language.generate_in_language import generate_in_language
 from zeeguu.core.llm_services import models
+from zeeguu.core.llm_services.deepseek_client import DEEPSEEK_BASE_URL, deepseek_chat
 from zeeguu.logging import log
 
 
@@ -23,65 +23,31 @@ class DeepSeekService(LLMService):
         if not self.api_key:
             raise ValueError("DEEPSEEK_API_KEY environment variable not set")
 
-        self.base_url = "https://api.deepseek.com/v1"
+        self.base_url = DEEPSEEK_BASE_URL
         self.model = models.DEEPSEEK_GENERAL
         # Set timeout (default 120 seconds = 2 minutes)
         self.timeout = timeout
 
     def _make_deepseek_request(self, prompt: Dict, max_tokens: int = 1000, temperature: float = 0.7,
                                json_output: bool = False) -> str:
-        """Make DeepSeek API request with timeout.
+        """Make DeepSeek API request; self.timeout bounds the whole request.
 
         With `json_output`, DeepSeek's JSON mode: the reply is one valid JSON
         object (not checked against a schema; the prompt must say "json")."""
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json"
-        }
-
-        # DeepSeek uses OpenAI-compatible format
-        payload = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": prompt["system"]},
-                {"role": "user", "content": prompt["user"]}
-            ],
-            "max_tokens": models.output_tokens(self.model, max_tokens),
-            "temperature": temperature
-        }
-        if json_output:
-            payload["response_format"] = {"type": "json_object"}
-
-        # self.timeout is a deadline for the whole request. requests' own timeout
-        # only bounds each read, and while DeepSeek queues a request it keeps the
-        # connection alive by sending empty lines, so that never fires: on Oct 1
-        # 2026 alternative_sentences calls hung 900s and then got a body with no
-        # "choices". Stream the body and give up at the deadline instead.
-        deadline = time.monotonic() + self.timeout
         try:
-            with requests.post(
-                f"{self.base_url}/chat/completions",
-                headers=headers,
-                json=payload,
+            return deepseek_chat(
+                [
+                    {"role": "system", "content": prompt["system"]},
+                    {"role": "user", "content": prompt["user"]},
+                ],
+                api_key=self.api_key,
+                model=self.model,
+                max_tokens=max_tokens,
+                temperature=temperature,
                 timeout=self.timeout,
-                stream=True,
-            ) as response:
-                # chunk_size=1: a bigger chunk blocks until it fills, and the
-                # keep-alive lines are one byte each. Answers are a few KB.
-                body = bytearray()
-                for chunk in response.iter_content(chunk_size=1):
-                    body += chunk
-                    if time.monotonic() > deadline:
-                        raise requests.exceptions.Timeout()
-                status = response.status_code
-
-            if status != 200:
-                raise Exception(f"DeepSeek API error {status}: {bytes(body[:500])!r}")
-            result = json.loads(body)  # leading keep-alive newlines are whitespace
-            if "choices" not in result:
-                raise Exception(f"DeepSeek API returned no choices: {str(result)[:500]}")
-            return result["choices"][0]["message"]["content"]
-
+                json_output=json_output,
+                base_url=self.base_url,
+            ).text
         except requests.exceptions.Timeout:
             raise Exception("DeepSeek API timeout")
         except requests.exceptions.RequestException as e:
