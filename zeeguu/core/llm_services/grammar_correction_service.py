@@ -7,10 +7,10 @@ especially for smaller European languages like Danish.
 
 import os
 import re
-import requests
 import time
 from zeeguu.logging import log
 from zeeguu.core.language.language_check import field_mismatches, describe_mismatches
+from .deepseek_client import deepseek_chat
 from .haiku_client import HAIKU_MODEL, haiku_completion_or_raise
 from .prompts.grammar_correction import get_full_article_correction_prompt
 from zeeguu.core.llm_services import models
@@ -169,33 +169,15 @@ class GrammarCorrectionService:
         log(f"Correcting article with DeepSeek (single request)...")
         start_time = time.time()
 
-        headers = {
-            "Authorization": f"Bearer {self.deepseek_api_key}",
-            "Content-Type": "application/json",
-        }
-
-        data = {
-            "model": DEEPSEEK_CORRECTION_MODEL,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": models.output_tokens(DEEPSEEK_CORRECTION_MODEL, 8000),
-            "temperature": 0,  # Deterministic for corrections
-        }
-
-        response = requests.post(
-            "https://api.deepseek.com/v1/chat/completions",
-            headers=headers,
-            json=data,
+        result = deepseek_chat(
+            [{"role": "user", "content": prompt}],
+            api_key=self.deepseek_api_key,
+            model=DEEPSEEK_CORRECTION_MODEL,
+            max_tokens=8000,
+            temperature=0,  # Deterministic for corrections
             timeout=180,
-        )
-
+        ).text.strip()
         duration = time.time() - start_time
-
-        if response.status_code != 200:
-            raise Exception(
-                f"DeepSeek API error: {response.status_code} - {response.text}"
-            )
-
-        result = response.json()["choices"][0]["message"]["content"].strip()
         log(f"DeepSeek correction completed in {duration:.2f}s")
 
         return result

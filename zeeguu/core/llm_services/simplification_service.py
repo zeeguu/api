@@ -5,7 +5,6 @@ Text simplification service using LLM providers (Anthropic and DeepSeek, each th
 import json
 import os
 import re
-import requests
 from typing import Dict, Optional, Tuple
 from zeeguu.core import cefr
 from zeeguu.logging import log
@@ -13,7 +12,7 @@ from zeeguu.core.language.generate_in_language import (
     LanguageMismatchError,
     generate_in_language,
 )
-from zeeguu.core.llm_services.deepseek_client import deepseek_completion
+from zeeguu.core.llm_services.deepseek_client import deepseek_chat, deepseek_completion
 from zeeguu.core.llm_services.haiku_client import HAIKU_MODEL, haiku_completion
 from zeeguu.core.llm_services import models
 from zeeguu.core.model.language import Language
@@ -404,26 +403,14 @@ CEFR: [level]
 TOPIC: [topic]"""
 
         try:
-            response = requests.post(
-                "https://api.deepseek.com/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self.deepseek_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": models.DEEPSEEK_GENERAL,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": models.output_tokens(models.DEEPSEEK_GENERAL, 30),
-                    "temperature": 0.1,
-                },
+            # On any failure the assessment is skipped: see the except below.
+            result = deepseek_chat(
+                [{"role": "user", "content": prompt}],
+                api_key=self.deepseek_api_key,
+                max_tokens=30,
+                temperature=0.1,
                 timeout=30,
-            )
-
-            if response.status_code != 200:
-                log(f"DeepSeek API error for CEFR assessment: {response.status_code}")
-                return (None, None)
-
-            result = response.json()["choices"][0]["message"]["content"].strip()
+            ).text.strip()
 
             if result == "INCOMPLETE":
                 log("Article appears to be incomplete due to paywall")
