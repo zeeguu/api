@@ -36,8 +36,8 @@ def _llm_output():
 
 def _mock_llm(translate_and_adapt):
     return mock.patch(
-        "zeeguu.core.llm_services.simplification_service."
-        "SimplificationService.translate_and_adapt",
+        "zeeguu.core.llm_services.article_translation_service."
+        "ArticleTranslationService.translate_and_adapt",
         translate_and_adapt,
     )
 

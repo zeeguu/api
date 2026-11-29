@@ -1590,7 +1590,9 @@ def _translate_and_persist_derivative(
     from zeeguu.core.model import Language
     from zeeguu.core.model.source import Source
     from zeeguu.core.model.source_type import SourceType
-    from zeeguu.core.llm_services.simplification_service import SimplificationService
+    from zeeguu.core.llm_services.article_translation_service import (
+        ArticleTranslationService,
+    )
 
     target_lang = None
     if validate_target_language_upfront:
@@ -1610,7 +1612,7 @@ def _translate_and_persist_derivative(
         return None
 
     try:
-        result = SimplificationService().translate_and_adapt(
+        result = ArticleTranslationService().translate_and_adapt(
             title=title,
             content=content,
             source_language=source_language_code,

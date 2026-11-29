@@ -142,7 +142,11 @@ class TranslateAndAdaptTest(TestCase):
     """translate_and_adapt: a full translation (Google, else an LLM), then simplify_text."""
 
     def _service(self):
-        service = SimplificationService()
+        from zeeguu.core.llm_services.article_translation_service import (
+            ArticleTranslationService,
+        )
+
+        service = ArticleTranslationService()
         service.deepseek_api_key = "fake"
         service.anthropic_api_key = "fake"
         return service
@@ -150,7 +154,8 @@ class TranslateAndAdaptTest(TestCase):
     def _translate(self, fake, google=None):
         service = self._service()
         with patch(
-            "zeeguu.core.llm_services.simplification_service.google_translate_article", return_value=google
+            "zeeguu.core.llm_services.article_translation_service.google_translate_article",
+            return_value=google,
         ), patch.object(service, "_complete_deepseek", fake.complete("deepseek")), patch.object(
             service, "_complete_haiku", fake.complete("haiku")
         ):
@@ -197,7 +202,7 @@ class TranslateAndAdaptTest(TestCase):
         service = self._service()
         translation = {"title": DANISH_TITLE, "content": DANISH_BODY}
         with patch.object(service, "translate", return_value=translation) as translate, patch.object(
-            service, "simplify_text", return_value={"title": "A1"}
+            service._simplifier, "simplify_text", return_value={"title": "A1"}
         ) as simplify:
             result = service.translate_and_adapt(TITLE, ENGLISH_BODY, "en", "da", "A1")
 
@@ -208,7 +213,7 @@ class TranslateAndAdaptTest(TestCase):
     def test_no_simplification_without_a_translation(self):
         service = self._service()
         with patch.object(service, "translate", return_value=None), patch.object(
-            service, "simplify_text"
+            service._simplifier, "simplify_text"
         ) as simplify:
             self.assertIsNone(service.translate_and_adapt(TITLE, ENGLISH_BODY, "en", "da", "A1"))
         simplify.assert_not_called()
@@ -216,20 +221,20 @@ class TranslateAndAdaptTest(TestCase):
 
 class ParseTranslationReplyTest(TestCase):
     def test_with_and_without_the_content_label(self):
-        from zeeguu.core.llm_services.simplification_service import parse_translation_reply
+        from zeeguu.core.llm_services.article_translation_service import parse_translation_reply
 
         expected = {"title": "Titel", "content": "## Overskrift\n\nTekst."}
         self.assertEqual(parse_translation_reply("TITLE: Titel\nCONTENT:\n## Overskrift\n\nTekst."), expected)
         self.assertEqual(parse_translation_reply("TITLE: Titel\n\n## Overskrift\n\nTekst."), expected)
 
     def test_a_sentence_before_the_title_is_not_the_title(self):
-        from zeeguu.core.llm_services.simplification_service import parse_translation_reply
+        from zeeguu.core.llm_services.article_translation_service import parse_translation_reply
 
         reply = "Here is the translation:\nTITLE: Titel\nCONTENT:\nTekst."
         self.assertEqual(parse_translation_reply(reply), {"title": "Titel", "content": "Tekst."})
 
     def test_a_reply_without_content_is_an_error(self):
-        from zeeguu.core.llm_services.simplification_service import parse_translation_reply
+        from zeeguu.core.llm_services.article_translation_service import parse_translation_reply
 
         with self.assertRaises(Exception):
             parse_translation_reply("TITLE: Titel")
@@ -593,12 +598,14 @@ class SimplifyCallSitesTest(TestCase):
         from types import SimpleNamespace
 
         from zeeguu.core.llm_services import simplification_and_classification as sac
-        from zeeguu.core.llm_services.simplification_service import SimplificationService
+        from zeeguu.core.llm_services.article_translation_service import (
+            ArticleTranslationService,
+        )
 
         upload = self._upload(text_content="OverskriftTekst.", raw_html="<h2>Overskrift</h2><p>Tekst.</p>")
         upload.url = SimpleNamespace(as_string=lambda: "https://dr.dk/a")
         with patch.object(sac.Article, "find", return_value=None), patch.object(
-            SimplificationService, "translate_and_adapt", return_value=None
+            ArticleTranslationService, "translate_and_adapt", return_value=None
         ) as translate:
             sac.create_recipient_derivative(None, upload, "en", "A2")
         self.assertEqual(translate.call_args.kwargs["content"], "## Overskrift\n\nTekst.")
