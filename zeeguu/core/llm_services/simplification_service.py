@@ -13,6 +13,7 @@ from zeeguu.core.language.generate_in_language import (
     LanguageMismatchError,
     generate_in_language,
 )
+from zeeguu.core.llm_services.deepseek_client import deepseek_completion
 from zeeguu.core.llm_services.haiku_client import HAIKU_MODEL, haiku_completion
 from zeeguu.core.llm_services import models
 from zeeguu.core.model.language import Language
@@ -26,37 +27,6 @@ from zeeguu.core.llm_services.prompts.level_simplification import (
 # again before the next provider is tried, so the timeout bounds that wait 4 times over.
 LEVEL_MAX_TOKENS = 8000
 LEVEL_TIMEOUT = 60
-
-
-def complete_deepseek(
-    api_key: str,
-    prompt: str,
-    max_tokens: int = LEVEL_MAX_TOKENS,
-    timeout: int = LEVEL_TIMEOUT,
-) -> str:
-    sent_max_tokens = models.output_tokens(models.DEEPSEEK_GENERAL, max_tokens)
-    response = requests.post(
-        "https://api.deepseek.com/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": models.DEEPSEEK_GENERAL,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": sent_max_tokens,
-            "temperature": 0.1,
-        },
-        timeout=timeout,
-    )
-    if response.status_code != 200:
-        raise Exception(
-            f"DeepSeek API error: {response.status_code} - {response.text[:200]}"
-        )
-    choice = response.json()["choices"][0]
-    if choice.get("finish_reason") == "length":
-        raise Exception(f"DeepSeek output truncated at max_tokens={sent_max_tokens}")
-    return (choice["message"]["content"] or "").strip()
 
 
 def _text_fields(result: Dict) -> list:
@@ -326,8 +296,8 @@ class SimplificationService:
     def _complete_deepseek(
         self, prompt: str, max_tokens: int = LEVEL_MAX_TOKENS, timeout: int = LEVEL_TIMEOUT
     ) -> str:
-        return complete_deepseek(
-            self.deepseek_api_key, prompt, max_tokens=max_tokens, timeout=timeout
+        return deepseek_completion(
+            prompt, api_key=self.deepseek_api_key, max_tokens=max_tokens, timeout=timeout
         )
 
     def _complete_haiku(

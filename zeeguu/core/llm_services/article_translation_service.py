@@ -1,6 +1,5 @@
 """
-Whole-article translation (Google Translate first, DeepSeek / Haiku fallback)
-and translate-then-simplify adaptation.
+Whole-article translation (Google Translate first, DeepSeek / Haiku fallback).
 """
 
 import os
@@ -11,12 +10,8 @@ from zeeguu.core.language.generate_in_language import (
     LanguageMismatchError,
     generate_in_language,
 )
+from zeeguu.core.llm_services.deepseek_client import deepseek_completion
 from zeeguu.core.llm_services.haiku_client import haiku_completion
-from zeeguu.core.llm_services.simplification_service import (
-    SimplificationService,
-    _text_fields,
-    complete_deepseek,
-)
 from zeeguu.core.model.language import Language
 from zeeguu.core.translation_services.google_article_translate import (
     google_translate_article,
@@ -27,6 +22,13 @@ from zeeguu.logging import log
 # Asked of both LLM translators; output_tokens caps it per model.
 TRANSLATION_MAX_TOKENS = 16000
 TRANSLATION_TIMEOUT = 120
+
+
+def _translation_text_fields(result: Dict) -> list:
+    return [
+        ("title", result.get("title", "")),
+        ("content", result.get("content", "")),
+    ]
 
 
 def _title_rule(source_language: str, target_language: str) -> str:
@@ -101,13 +103,11 @@ def parse_translation_reply(reply: str) -> Dict:
 
 
 class ArticleTranslationService:
-    """Whole-article translation (Google first, DeepSeek/Haiku fallback) and
-    translate-then-simplify adaptation."""
+    """Whole-article translation (Google first, DeepSeek/Haiku fallback)."""
 
-    def __init__(self, simplifier: Optional[SimplificationService] = None):
+    def __init__(self):
         self.anthropic_api_key = os.getenv("ANTHROPIC_TEXT_SIMPLIFICATION_KEY")
         self.deepseek_api_key = os.getenv("DEEPSEEK_API_SIMPLIFICATIONS")
-        self._simplifier = simplifier or SimplificationService()
 
     def _complete_deepseek(
         self,
@@ -115,8 +115,8 @@ class ArticleTranslationService:
         max_tokens: int = TRANSLATION_MAX_TOKENS,
         timeout: int = TRANSLATION_TIMEOUT,
     ) -> str:
-        return complete_deepseek(
-            self.deepseek_api_key, prompt, max_tokens=max_tokens, timeout=timeout
+        return deepseek_completion(
+            prompt, api_key=self.deepseek_api_key, max_tokens=max_tokens, timeout=timeout
         )
 
     def _complete_haiku(
@@ -127,41 +127,6 @@ class ArticleTranslationService:
     ) -> Optional[str]:
         return haiku_completion(
             prompt, max_tokens=max_tokens, temperature=0.1, timeout=timeout
-        )
-
-    def translate_and_adapt(
-        self,
-        title: str,
-        content: str,
-        source_language: str,
-        target_language: str,
-        target_level: str = "B1",
-    ) -> Optional[Dict]:
-        """
-        Translate an article into target_language, then simplify it to target_level.
-
-        Two steps: a full translation (see translate), then the level simplifier
-        that same-language articles get (SimplificationService.simplify_text).
-        One prompt that did both reached A1 by dropping facts and missed B1.
-        Measured 2026-10-31 on 16 uploads in 8 languages, A1 and B1, judged blind
-        by Claude Opus 5.5: level fit went from 3.7 to 4.3 (B1 from 2.8 to 4.7),
-        faithfulness from 3.4 to 4.1, and the paragraphs and headings of every
-        page were kept. DeepL then simplify ranked first most often, ahead of
-        DeepSeek then simplify (DeepL no longer translates articles: Google does,
-        see translate). Data and scripts: zeeguu-experiments,
-        simplification/2026-10-30-markdown-input.
-
-        content may be Markdown (an upload's page) or plain text with paragraphs
-        separated by blank lines.
-
-        Returns: Dict with 'title', 'content' (HTML), 'summary' and 'model_name'
-        (the model that simplified it), or None if failed
-        """
-        translated = self.translate(title, content, source_language, target_language)
-        if not translated:
-            return None
-        return self._simplifier.simplify_text(
-            translated["title"], translated["content"], target_level, target_language
         )
 
     def translate(
@@ -207,7 +172,7 @@ class ArticleTranslationService:
         target_name, context = self._language_check_context(title, target_language)
         try:
             return generate_in_language(
-                lambda _: translated, target_language, _text_fields, context, attempts=1
+                lambda _: translated, target_language, _translation_text_fields, context, attempts=1
             )
         except LanguageMismatchError as e:
             log(f"Google did not translate into {target_name}: {e}")
@@ -241,7 +206,7 @@ class ArticleTranslationService:
 
             try:
                 return generate_in_language(
-                    generate, target_language, _text_fields, context
+                    generate, target_language, _translation_text_fields, context
                 )
             except LanguageMismatchError as e:
                 log(f"{provider} did not translate into {target_name}: {e}")

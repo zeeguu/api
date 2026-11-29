@@ -239,8 +239,8 @@ def article_upload_simplify(upload_id):
 @cross_domain
 @requires_session
 def article_upload_translate_and_adapt(upload_id):
-    from zeeguu.core.llm_services.article_translation_service import (
-        ArticleTranslationService,
+    from zeeguu.core.llm_services.simplification_and_classification import (
+        translate_and_adapt,
     )
     from zeeguu.core.model import Language
     from zeeguu.core.model.url import Url
@@ -280,8 +280,7 @@ def article_upload_translate_and_adapt(upload_id):
     content = upload.markdown()
     title = upload.title or ""
 
-    service = ArticleTranslationService()
-    result = service.translate_and_adapt(
+    result = translate_and_adapt(
         title=title,
         content=content,
         source_language=source_language,

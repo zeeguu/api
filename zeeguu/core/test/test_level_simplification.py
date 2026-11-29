@@ -199,23 +199,37 @@ class TranslateAndAdaptTest(TestCase):
         self.assertIsNone(self._translate(FakeProviders(deepseek=Exception("down"), haiku=None)))
 
     def test_the_translation_is_simplified_in_the_target_language(self):
-        service = self._service()
+        from zeeguu.core.llm_services.article_translation_service import (
+            ArticleTranslationService,
+        )
+        from zeeguu.core.llm_services.simplification_and_classification import (
+            translate_and_adapt,
+        )
+
         translation = {"title": DANISH_TITLE, "content": DANISH_BODY}
-        with patch.object(service, "translate", return_value=translation) as translate, patch.object(
-            service._simplifier, "simplify_text", return_value={"title": "A1"}
+        with patch.object(
+            ArticleTranslationService, "translate", return_value=translation
+        ) as translate, patch.object(
+            SimplificationService, "simplify_text", return_value={"title": "A1"}
         ) as simplify:
-            result = service.translate_and_adapt(TITLE, ENGLISH_BODY, "en", "da", "A1")
+            result = translate_and_adapt(TITLE, ENGLISH_BODY, "en", "da", "A1")
 
         self.assertEqual(result, {"title": "A1"})
         translate.assert_called_once_with(TITLE, ENGLISH_BODY, "en", "da")
         simplify.assert_called_once_with(DANISH_TITLE, DANISH_BODY, "A1", "da")
 
     def test_no_simplification_without_a_translation(self):
-        service = self._service()
-        with patch.object(service, "translate", return_value=None), patch.object(
-            service._simplifier, "simplify_text"
-        ) as simplify:
-            self.assertIsNone(service.translate_and_adapt(TITLE, ENGLISH_BODY, "en", "da", "A1"))
+        from zeeguu.core.llm_services.article_translation_service import (
+            ArticleTranslationService,
+        )
+        from zeeguu.core.llm_services.simplification_and_classification import (
+            translate_and_adapt,
+        )
+
+        with patch.object(
+            ArticleTranslationService, "translate", return_value=None
+        ), patch.object(SimplificationService, "simplify_text") as simplify:
+            self.assertIsNone(translate_and_adapt(TITLE, ENGLISH_BODY, "en", "da", "A1"))
         simplify.assert_not_called()
 
 
@@ -598,14 +612,11 @@ class SimplifyCallSitesTest(TestCase):
         from types import SimpleNamespace
 
         from zeeguu.core.llm_services import simplification_and_classification as sac
-        from zeeguu.core.llm_services.article_translation_service import (
-            ArticleTranslationService,
-        )
 
         upload = self._upload(text_content="OverskriftTekst.", raw_html="<h2>Overskrift</h2><p>Tekst.</p>")
         upload.url = SimpleNamespace(as_string=lambda: "https://dr.dk/a")
         with patch.object(sac.Article, "find", return_value=None), patch.object(
-            ArticleTranslationService, "translate_and_adapt", return_value=None
+            sac, "translate_and_adapt", return_value=None
         ) as translate:
             sac.create_recipient_derivative(None, upload, "en", "A2")
         self.assertEqual(translate.call_args.kwargs["content"], "## Overskrift\n\nTekst.")

@@ -1562,6 +1562,46 @@ def create_user_specific_simplified_version(session, article, target_level):
         return None
 
 
+def translate_and_adapt(
+    title: str,
+    content: str,
+    source_language: str,
+    target_language: str,
+    target_level: str = "B1",
+):
+    """Translate an article into target_language, then simplify it to target_level.
+
+    Two steps: a full translation (ArticleTranslationService.translate), then the
+    level simplifier that same-language articles get (SimplificationService.simplify_text).
+    One prompt that did both reached A1 by dropping facts and missed B1.
+    Measured 2026-10-31 on 16 uploads in 8 languages, A1 and B1, judged blind
+    by Claude Opus 5.5: level fit went from 3.7 to 4.3 (B1 from 2.8 to 4.7),
+    faithfulness from 3.4 to 4.1, and the paragraphs and headings of every
+    page were kept. DeepL then simplify ranked first most often, ahead of
+    DeepSeek then simplify (DeepL no longer translates articles: Google does).
+    Data and scripts: zeeguu-experiments, simplification/2026-10-30-markdown-input.
+
+    content may be Markdown (an upload's page) or plain text with paragraphs
+    separated by blank lines.
+
+    Returns: Dict with 'title', 'content' (HTML), 'summary' and 'model_name'
+    (the model that simplified it), or None if failed.
+    """
+    from zeeguu.core.llm_services.article_translation_service import (
+        ArticleTranslationService,
+    )
+    from zeeguu.core.llm_services.simplification_service import SimplificationService
+
+    translated = ArticleTranslationService().translate(
+        title, content, source_language, target_language
+    )
+    if not translated:
+        return None
+    return SimplificationService().simplify_text(
+        translated["title"], translated["content"], target_level, target_language
+    )
+
+
 def _translate_and_persist_derivative(
     session,
     *,
@@ -1590,9 +1630,6 @@ def _translate_and_persist_derivative(
     from zeeguu.core.model import Language
     from zeeguu.core.model.source import Source
     from zeeguu.core.model.source_type import SourceType
-    from zeeguu.core.llm_services.article_translation_service import (
-        ArticleTranslationService,
-    )
 
     target_lang = None
     if validate_target_language_upfront:
@@ -1612,7 +1649,7 @@ def _translate_and_persist_derivative(
         return None
 
     try:
-        result = ArticleTranslationService().translate_and_adapt(
+        result = translate_and_adapt(
             title=title,
             content=content,
             source_language=source_language_code,

@@ -19,14 +19,14 @@ from zeeguu.core.model.db import db
 
 
 def _mock_llm(calls):
-    def translate_and_adapt(self, **kwargs):
+    def translate_and_adapt(**kwargs):
         calls.append(kwargs)
         n = len(calls)
         return {"title": f"Titre {n}", "content": f"Paragraphe {n}.", "summary": f"Résumé {n}"}
 
     return mock.patch(
-        "zeeguu.core.llm_services.article_translation_service."
-        "ArticleTranslationService.translate_and_adapt",
+        "zeeguu.core.llm_services.simplification_and_classification."
+        "translate_and_adapt",
         translate_and_adapt,
     )
 
