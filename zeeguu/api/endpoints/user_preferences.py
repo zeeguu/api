@@ -1,14 +1,25 @@
+from typing import NamedTuple
+
 import flask
 
 import zeeguu.core
+from zeeguu.api.utils.abort_handling import make_error
 from zeeguu.api.utils.json_result import json_result
 from zeeguu.api.utils.route_wrappers import cross_domain, requires_session
+from zeeguu.core.audio_lessons.lesson_tuning import LESSON_MINUTES_CHOICES
 from . import api
 from ...core.constants import EVENT_PREFERENCE_CHANGED
 from ...core.model import UserPreference, User, UserLanguage, UserActivityData
-from zeeguu.api.utils.abort_handling import make_error
 
 db_session = zeeguu.core.model.db.session
+
+
+class _ParsedPreference(NamedTuple):
+    key: str
+    parser: object
+    error_message: str
+    allow_empty: bool = True
+
 
 # Validated choice preferences saved via find_or_create.
 _CHOICE_PREFERENCES = (
@@ -21,6 +32,39 @@ _BOOL_PREFERENCES = (
     UserPreference.VARY_EXERCISE_CONTEXTS,
     UserPreference.FLASHCARD_SELF_GRADE,
     UserPreference.SHOW_STREAK_COUNT,
+)
+
+# Preferences parsed and validated via UserPreference.parse_* helpers.
+_PARSED_PREFERENCES = (
+    _ParsedPreference(
+        UserPreference.EXERCISE_FAMILIES,
+        UserPreference.parse_exercise_families,
+        f"{UserPreference.EXERCISE_FAMILIES} must be a non-empty comma-separated subset of "
+        + ", ".join(UserPreference.EXERCISE_FAMILY_CHOICES),
+        allow_empty=False,
+    ),
+    _ParsedPreference(
+        UserPreference.AUDIO_LESSON_MINUTES,
+        UserPreference.parse_audio_lesson_minutes,
+        f"{UserPreference.AUDIO_LESSON_MINUTES} must be one of "
+        + ", ".join(str(each) for each in LESSON_MINUTES_CHOICES),
+    ),
+    _ParsedPreference(
+        UserPreference.AUDIO_LESSON_ANSWER_TIME,
+        UserPreference.parse_audio_lesson_answer_time,
+        f"{UserPreference.AUDIO_LESSON_ANSWER_TIME} must be one of -2, -1, 0, 1, 2",
+    ),
+    _ParsedPreference(
+        UserPreference.AUDIO_LESSON_REPETITION,
+        UserPreference.parse_audio_lesson_repetition,
+        f"{UserPreference.AUDIO_LESSON_REPETITION} must be one of -2, -1, 0, 1, 2",
+    ),
+    _ParsedPreference(
+        UserPreference.DAILY_GOAL_MINUTES,
+        UserPreference.parse_daily_goal_minutes,
+        f"{UserPreference.DAILY_GOAL_MINUTES} must be one of "
+        + ", ".join(str(each) for each in UserPreference.DAILY_GOAL_CHOICES),
+    ),
 )
 
 # Pass-through preferences stored as-is when non-empty.
@@ -41,9 +85,8 @@ _PRESENT_PREFERENCES = (
 
 # Settings whose changes are logged as PREFERENCE_CHANGED events: the study
 # reminder, the notification permission, the daily goal, the lesson length, time
-# to answer and repetition,
-# varying exercise contexts, exercise families, flashcard self-grading, and
-# showing the streak count.
+# to answer and repetition, varying exercise contexts, exercise families,
+# flashcard self-grading, and showing the streak count.
 LOGGED_PREFERENCES = UserPreference.STUDY_REMINDER_KEYS + (
     UserPreference.DAILY_GOAL_MINUTES,
     UserPreference.AUDIO_LESSON_MINUTES,
@@ -91,25 +134,23 @@ def save_user_preferences():
     return "OK"
 
 
-def _parse_optional(data, key, parser, error_message, allow_empty=True):
+def _parse_optional(data, spec):
     """Read, parse, and validate one preference from form data.
 
     Returns (parsed_value, error_response). Absent keys — and empty strings
-    when allow_empty is True — yield (None, None).
+    when spec.allow_empty is True — yield (None, None).
     """
-    raw = (data.get(key) or None) if allow_empty else data.get(key, None)
+    raw = (data.get(spec.key) or None) if spec.allow_empty else data.get(spec.key, None)
     if raw is None:
         return None, None
-    parsed = parser(raw)
+    parsed = spec.parser(raw)
     if parsed is None:
-        return None, make_error(400, error_message)
+        return None, make_error(400, spec.error_message)
     return parsed, None
 
 
 def _parse_validated_preferences(data):
     """Validate all constrained preferences upfront before any DB writes."""
-    from zeeguu.core.audio_lessons.lesson_tuning import LESSON_MINUTES_CHOICES
-
     parsed = {}
 
     for key, choices in _CHOICE_PREFERENCES:
@@ -127,51 +168,12 @@ def _parse_validated_preferences(data):
                 return None, make_error(400, f"{key} must be true or false")
             parsed[key] = value
 
-    families_text = ", ".join(UserPreference.EXERCISE_FAMILY_CHOICES)
-    minutes_text = ", ".join(str(each) for each in LESSON_MINUTES_CHOICES)
-    goal_text = ", ".join(str(each) for each in UserPreference.DAILY_GOAL_CHOICES)
-
-    parsed_specs = (
-        (
-            UserPreference.EXERCISE_FAMILIES,
-            UserPreference.parse_exercise_families,
-            f"{UserPreference.EXERCISE_FAMILIES} must be a non-empty comma-separated subset of {families_text}",
-            False,
-        ),
-        (
-            UserPreference.AUDIO_LESSON_MINUTES,
-            UserPreference.parse_audio_lesson_minutes,
-            f"{UserPreference.AUDIO_LESSON_MINUTES} must be one of {minutes_text}",
-            True,
-        ),
-        (
-            UserPreference.AUDIO_LESSON_ANSWER_TIME,
-            UserPreference.parse_audio_lesson_answer_time,
-            f"{UserPreference.AUDIO_LESSON_ANSWER_TIME} must be one of -2, -1, 0, 1, 2",
-            True,
-        ),
-        (
-            UserPreference.AUDIO_LESSON_REPETITION,
-            UserPreference.parse_audio_lesson_repetition,
-            f"{UserPreference.AUDIO_LESSON_REPETITION} must be one of -2, -1, 0, 1, 2",
-            True,
-        ),
-        (
-            UserPreference.DAILY_GOAL_MINUTES,
-            UserPreference.parse_daily_goal_minutes,
-            f"{UserPreference.DAILY_GOAL_MINUTES} must be one of {goal_text}",
-            True,
-        ),
-    )
-
-    for key, parser, error_message, allow_empty in parsed_specs:
-        value, error = _parse_optional(
-            data, key, parser, error_message, allow_empty=allow_empty
-        )
+    for spec in _PARSED_PREFERENCES:
+        value, error = _parse_optional(data, spec)
         if error is not None:
             return None, error
         if value is not None:
-            parsed[key] = value
+            parsed[spec.key] = value
 
     for key in UserPreference.STUDY_REMINDER_KEYS:
         value = data.get(key)
