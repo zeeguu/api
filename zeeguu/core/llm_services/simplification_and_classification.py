@@ -1562,6 +1562,119 @@ def create_user_specific_simplified_version(session, article, target_level):
         return None
 
 
+def _translate_and_persist_derivative(
+    session,
+    *,
+    base_url: str,
+    title: str,
+    content: str,
+    source_language_code: str,
+    target_language_code: str,
+    target_level: str,
+    published_time,
+    authors,
+    render_markdown: bool,
+    parent_article_id=None,
+    source_upload_id=None,
+    img_url=None,
+    img_url_str=None,
+    validate_target_language_upfront: bool = False,
+    catch_llm_errors: bool = False,
+    log_label: str = "",
+):
+    """Shared cross-language translate+adapt and persistence path for recipient derivatives.
+
+    Cached under ``<base_url>#translated-from-<src>-to-<tgt>-<level>`` so a second
+    recipient at the same language+level reuses the first one's article.
+    """
+    from zeeguu.core.model import Language
+    from zeeguu.core.model.source import Source
+    from zeeguu.core.model.source_type import SourceType
+    from zeeguu.core.llm_services.simplification_service import SimplificationService
+
+    target_lang = None
+    if validate_target_language_upfront:
+        target_lang = Language.find(target_language_code)
+        if target_lang is None:
+            return None
+
+    translated_url_key = (
+        f"{base_url}"
+        f"#translated-from-{source_language_code}-to-{target_language_code}-{target_level}"
+    )
+    existing = Article.find_usable_translation(session, translated_url_key)
+    if existing:
+        return existing
+
+    if not content.strip():
+        return None
+
+    try:
+        result = SimplificationService().translate_and_adapt(
+            title=title,
+            content=content,
+            source_language=source_language_code,
+            target_language=target_language_code,
+            target_level=target_level,
+        )
+    except Exception as e:
+        if not catch_llm_errors:
+            raise
+        log(f"translate_and_adapt failed for {log_label}: {e}")
+        return None
+    if not result:
+        if log_label:
+            log(f"translate_and_adapt returned nothing for {log_label}")
+        return None
+
+    translated_url = Url.find_or_create(session, translated_url_key)
+    if target_lang is None:
+        target_lang = Language.find(target_language_code)
+    source_type = SourceType.find_by_type(SourceType.ARTICLE)
+    source_obj = Source.find_or_create(
+        session, result["content"], source_type, target_lang, 0
+    )
+    clean_summary = result.get("summary") or (result["content"][:200] + "...")
+    html_content = result["content"]
+    if render_markdown and html_content and not html_content.strip().startswith("<"):
+        import markdown2
+
+        html_content = markdown2.markdown(
+            html_content, extras=["break-on-newline", "fenced-code-blocks", "tables"]
+        )
+
+    translated = Article(
+        translated_url,
+        result["title"],
+        authors,
+        source_obj,
+        clean_summary,
+        published_time,
+        None,
+        target_lang,
+        html_content,
+        None,
+    )
+    translated.cefr_level = target_level
+    if parent_article_id is not None:
+        # Child of the original: gives the reader's Original: link (parent_url),
+        # makes is_translated derive (language != parent's), and coalesces. Safe
+        # for the recommender because its overlay is filtered to same-language.
+        translated.parent_article_id = parent_article_id
+    if source_upload_id is not None:
+        translated.source_upload_id = source_upload_id
+    if img_url is not None:
+        translated.img_url = img_url
+    elif img_url_str:
+        translated.img_url = Url.find_or_create(session, img_url_str)
+
+    session.add(translated)
+    session.commit()
+    translated.create_article_fragments(session)
+    session.commit()
+    return translated
+
+
 def create_recipient_derivative_from_article(
     session, article, target_language_code, target_level
 ):
@@ -1599,76 +1712,21 @@ def create_recipient_derivative_from_article(
             return existing
         return create_user_specific_simplified_version(session, article, target_level)
 
-    # Cross language → translate + adapt into the recipient's language, as a
-    # child of the original. Cached under the #translated-from URL key.
-    from zeeguu.core.model import Language
-    from zeeguu.core.model.source import Source
-    from zeeguu.core.model.source_type import SourceType
-    from zeeguu.core.llm_services.simplification_service import SimplificationService
-    import markdown2
-
-    target_lang = Language.find(target_language_code)
-    if target_lang is None:
-        return None
-    translated_url_key = (
-        f"{article.url.as_string()}"
-        f"#translated-from-{source_language_code}-to-{target_language_code}-{target_level}"
-    )
-    existing = Article.find_usable_translation(session, translated_url_key)
-    if existing:
-        return existing
-
-    content = article.content or ""
-    title = article.title or ""
-    if not content.strip():
-        return None
-    result = SimplificationService().translate_and_adapt(
-        title=title,
-        content=content,
-        source_language=source_language_code,
-        target_language=target_language_code,
+    return _translate_and_persist_derivative(
+        session,
+        base_url=article.url.as_string(),
+        title=article.title or "",
+        content=article.content or "",
+        source_language_code=source_language_code,
+        target_language_code=target_language_code,
         target_level=target_level,
+        published_time=article.published_time or datetime.now(),
+        authors="",
+        render_markdown=True,
+        parent_article_id=article.id,
+        img_url=getattr(article, "img_url", None),
+        validate_target_language_upfront=True,
     )
-    if not result:
-        return None
-
-    translated_url = Url.find_or_create(session, translated_url_key)
-    source_type = SourceType.find_by_type(SourceType.ARTICLE)
-    source_obj = Source.find_or_create(
-        session, result["content"], source_type, target_lang, 0
-    )
-    clean_summary = result.get("summary") or (result["content"][:200] + "...")
-    html = result["content"]
-    if html and not html.strip().startswith("<"):
-        html = markdown2.markdown(
-            html, extras=["break-on-newline", "fenced-code-blocks", "tables"]
-        )
-
-    translated = Article(
-        translated_url,
-        result["title"],
-        "",
-        source_obj,
-        clean_summary,
-        article.published_time or datetime.now(),
-        None,
-        target_lang,
-        html,
-        None,
-    )
-    translated.cefr_level = target_level
-    # Child of the original: gives the reader's Original: link (parent_url),
-    # makes is_translated derive (language != parent's), and coalesces. Safe
-    # for the recommender because its overlay is filtered to same-language.
-    translated.parent_article_id = article.id
-    if article.img_url:
-        translated.img_url = article.img_url
-
-    session.add(translated)
-    session.commit()
-    translated.create_article_fragments(session)
-    session.commit()
-    return translated
 
 
 def create_recipient_derivative(session, upload, target_language_code, target_level):
@@ -1686,11 +1744,6 @@ def create_recipient_derivative(session, upload, target_language_code, target_le
     language+level reuses the first one's article. Returns the Article, or
     ``None`` if generation failed (too long / LLM error).
     """
-    from zeeguu.core.model import Language
-    from zeeguu.core.model.source import Source
-    from zeeguu.core.model.source_type import SourceType
-    from zeeguu.core.llm_services.simplification_service import SimplificationService
-
     if not upload.language:
         log(f"Upload {upload.id} has no language; cannot build recipient derivative")
         return None
@@ -1711,66 +1764,22 @@ def create_recipient_derivative(session, upload, target_language_code, target_le
             return existing
         return create_simplified_version_from_upload(session, upload, target_level)
 
-    # Cross language → translate + adapt, cached under the #translated-from key
-    # (mirrors POST /article_upload/<id>/translate_and_adapt).
-    translated_url_key = (
-        f"{upload.url.as_string()}"
-        f"#translated-from-{source_language_code}-to-{target_language_code}-{target_level}"
+    return _translate_and_persist_derivative(
+        session,
+        base_url=upload.url.as_string(),
+        title=upload.title or "",
+        content=upload.markdown(),
+        source_language_code=source_language_code,
+        target_language_code=target_language_code,
+        target_level=target_level,
+        published_time=datetime.now(),
+        authors=None,
+        render_markdown=False,
+        source_upload_id=upload.id,
+        img_url_str=getattr(upload, "image_url", None),
+        catch_llm_errors=True,
+        log_label=f"upload {upload.id}",
     )
-    existing = Article.find_usable_translation(session, translated_url_key)
-    if existing:
-        return existing
-
-    content = upload.markdown()
-    title = upload.title or ""
-    if not content.strip():
-        return None
-
-    try:
-        result = SimplificationService().translate_and_adapt(
-            title=title,
-            content=content,
-            source_language=source_language_code,
-            target_language=target_language_code,
-            target_level=target_level,
-        )
-    except Exception as e:
-        log(f"translate_and_adapt failed for upload {upload.id}: {e}")
-        return None
-    if not result:
-        log(f"translate_and_adapt returned nothing for upload {upload.id}")
-        return None
-
-    translated_url = Url.find_or_create(session, translated_url_key)
-    target_lang_obj = Language.find(target_language_code)
-    source_type = SourceType.find_by_type(SourceType.ARTICLE)
-    source_obj = Source.find_or_create(
-        session, result["content"], source_type, target_lang_obj, 0
-    )
-    clean_summary = result.get("summary") or (result["content"][:200] + "...")
-
-    translated = Article(
-        translated_url,
-        result["title"],
-        None,
-        source_obj,
-        clean_summary,
-        datetime.now(),
-        None,
-        target_lang_obj,
-        result["content"],
-        None,
-    )
-    translated.cefr_level = target_level
-    translated.source_upload_id = upload.id
-    if upload.image_url:
-        translated.img_url = Url.find_or_create(session, upload.image_url)
-
-    session.add(translated)
-    session.commit()
-    translated.create_article_fragments(session)
-    session.commit()
-    return translated
 
 
 def create_simplified_version_from_upload(session, upload, target_level):
