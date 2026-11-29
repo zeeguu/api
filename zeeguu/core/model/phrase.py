@@ -27,19 +27,16 @@ class Phrase(db.Model):
 
     db.UniqueConstraint(content, language_id)
 
-    IMPORTANCE_LEVEL_STEP = 1000
     IMPOSSIBLE_RANK = 1000000
-    IMPOSSIBLE_IMPORTANCE_LEVEL = IMPOSSIBLE_RANK / IMPORTANCE_LEVEL_STEP
 
     def __init__(self, word, language):
         self.content = word
         self.language = language
-        # rank is wordstats-derived and display-only (the importance bars). Word.stats()
-        # cold-loads the language frequency list (~3s, and once *per gunicorn worker*),
-        # so it must NOT run on the translation request path. It's computed in the
-        # background right after the phrase is committed -- see _calculate_rank_async,
-        # triggered from find_or_create. Until then rank is None (importance_level
-        # already treats None as 0).
+        # rank is wordstats-derived. Word.stats() cold-loads the language
+        # frequency list (~3s, and once *per gunicorn worker*), so it must NOT
+        # run on the translation request path. It's computed in the background
+        # right after the phrase is committed -- see _calculate_rank_async,
+        # triggered from find_or_create. Until then rank is None.
         self.rank = None
 
     def _compute_rank(self):
@@ -88,40 +85,6 @@ class Phrase(db.Model):
 
     def __eq__(self, other):
         return self.content == other.content and self.language == other.language
-
-    # Upper-bound frequency rank thresholds mapped to display importance (10..1).
-    # Lower rank means a more frequent word; anything above 50000 gets 0.
-    _IMPORTANCE_RANK_THRESHOLDS = (
-        (10, 10),
-        (50, 9),
-        (100, 8),
-        (250, 7),
-        (500, 6),
-        (1000, 5),
-        (2500, 4),
-        (5000, 3),
-        (10000, 2),
-        (50000, 1),
-    )
-
-    def importance_level(self):
-        """
-        Convert rank to importance level for display purposes.
-        Lower rank = higher importance (more frequent word)
-        Returns a number between 0 and 10 for visual representation.
-        """
-        if self.rank is None:
-            return 0
-
-        for max_rank, level in self._IMPORTANCE_RANK_THRESHOLDS:
-            if self.rank <= max_rank:
-                return level
-        return 0
-
-    # we use this in the bookmarks.html to show the importance of a word
-    def importance_level_string(self):
-        b = "|"
-        return b * self.importance_level()
 
     def ensure_rank_is_calculated(self):
         """
