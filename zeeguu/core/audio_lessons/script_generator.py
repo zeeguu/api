@@ -720,7 +720,8 @@ def _write_dialogue_lesson(prompt, a0, *, origin_language, translation_language,
             # cheaper: on 25 prod requests (9 learned, 6 teacher languages) blind
             # A/B judges split evenly and found as many errors in each
             # (zeeguu-experiments audio-lessons/2026-11-18-deepseek-dialogues).
-            # A0 lessons and meaning lessons were not part of that comparison.
+            # A0 lessons were not part of that comparison; meaning lessons had
+            # their own (_meaning_script).
             deepseek_first=not short_lines,
         )
 
