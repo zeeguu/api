@@ -459,6 +459,13 @@ def test_an_l2_span_must_be_a_learned_language_word_of_this_lesson_or_an_earlier
     assert expand_lines(ok, VALUES, DIALOGUE, LEARNER, known_words={"tak"})
 
 
+def test_a_name_from_the_dialogue_may_be_in_l2_tags():
+    # Said by the learned-language voice: "Lars" in an English voice is wrong
+    script = roles_to_voices("Teacher: Hi.\n[dialogue]\nTeacher: Greet <l2>Lars</l2>.\nLearner: Hej. [drill]", LEARNER)
+    lines = expand_lines(script, VALUES, (("man", "Hej, jeg er Lars."),), LEARNER, known_words=set())
+    assert SpokenLine("teacherl2", "Lars.", 1) in lines
+
+
 def test_a_transliteration_in_l2_tags_is_refused():
     script = roles_to_voices("Teacher: Hi.\n[dialogue]\nTeacher: You know <l2>blagodarya</l2>.\nLearner: Благодаря. [drill]", LEARNER)
     with pytest.raises(MarkupError, match="blagodarya"):

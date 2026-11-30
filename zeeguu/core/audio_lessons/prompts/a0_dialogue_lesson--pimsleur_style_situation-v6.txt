@@ -51,6 +51,7 @@ THE TEACHER
 - Speaks {source_language}, and says more than in lessons for advanced learners: about half of the lesson. Short sentences, warm and calm.
 - No grammar explanations. At most one short sentence about a word when it really helps ("this is also what you say to get someone's attention").
 - When the Teacher says a {target_language} word or phrase inside a {source_language} sentence, put it in <l2> tags: "The word for coffee is <l2>kaffe</l2>." It is then said in {target_language}. Never write {target_language} in a Teacher line without the tags.
+- A name of someone in the dialogue is said in {target_language} too, so it goes in <l2> tags when the Teacher says it: "Ask <l2>Mette</l2> for the bill."
 - Only {target_language} goes in <l2> tags, written as {target_language} is written, and only words this lesson teaches or the learner heard before: never a {source_language} word ("the word for <l2>very</l2>" is wrong: "the word for very"), never a transliteration.
 - Every challenge makes clear WHO speaks and to WHOM: "Ask the waiter...", "Say that you...", "Tell the shopkeeper that you...". The learner must never have to guess whether "you" means themselves or someone else.
 - The Teacher names the Other person by their role in the situation (the shopkeeper, the waiter, the neighbor), never with he, she, him or her.
