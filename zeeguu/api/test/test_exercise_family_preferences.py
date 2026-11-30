@@ -86,3 +86,55 @@ def test_saving_over_duplicate_rows_and_exercise_source_duplicates(client: Logge
     db.session.commit()
     found = ExerciseSource.find_or_create(db.session, "Flashcard_L1W_from_L2W")
     assert found.id == first.id
+
+
+def test_practice_grid_defaults_to_everything_without_writing_a_row(client: LoggedInClient):
+    from zeeguu.core.model import User, UserPreference
+
+    assert client.get("/user_preferences")["practice_grid"] == "sentences,words,understand,produce,tap,type"
+    user = User.find(client.email)
+    assert UserPreference.query.filter_by(user_id=user.id, key=UserPreference.PRACTICE_GRID).count() == 0
+
+
+def test_saving_a_grid_also_saves_the_families_older_builds_read(client: LoggedInClient):
+    client.post("/save_user_preferences", data={"practice_grid": "tap,words,understand,produce"})
+    prefs = client.get("/user_preferences")
+    assert prefs["practice_grid"] == "words,understand,produce,tap"
+    assert prefs["exercise_families"] == "flashcards_meaning,flashcards_word"
+    assert prefs["flashcard_self_grade"] == "true"
+
+
+def test_a_save_from_an_older_build_replaces_the_grid(client: LoggedInClient):
+    from zeeguu.core.model import User, UserPreference
+
+    client.post("/save_user_preferences", data={"practice_grid": "sentences,understand,tap"})
+    client.post(
+        "/save_user_preferences",
+        data={"exercise_families": "flashcards_meaning", "flashcard_self_grade": "false"},
+    )
+    assert client.get("/user_preferences")["practice_grid"] == "words,understand,type"
+    user = User.find(client.email)
+    assert UserPreference.query.filter_by(user_id=user.id, key=UserPreference.PRACTICE_GRID).count() == 0
+
+
+def test_an_invalid_grid_is_refused_before_anything_is_saved(client: LoggedInClient):
+    for bad in ["", "sentences,understand", "sentences,understand,tap,swipe"]:
+        response = client.response_from_post(
+            "/save_user_preferences",
+            data={"practice_grid": bad, "daily_goal_minutes": "20"},
+        )
+        assert response.status_code == 400, bad
+    assert client.get("/user_preferences")["daily_goal_minutes"] != "20"
+
+
+def test_production_follows_the_grid_once_one_is_saved(client: LoggedInClient):
+    from zeeguu.core.model import User, UserPreference
+
+    client.post("/save_user_preferences", data={"exercise_families": "multiple_choice,typing"})
+    user = User.find(client.email)
+    assert UserPreference.practices_production(user)
+
+    # Produce on, but only tapping in sentences: no production exercise can come up
+    client.post("/save_user_preferences", data={"practice_grid": "sentences,understand,produce,tap"})
+    user = User.find(client.email)
+    assert not UserPreference.practices_production(user)

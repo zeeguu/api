@@ -9,6 +9,7 @@ from zeeguu.api.utils.route_wrappers import cross_domain, requires_session
 from zeeguu.core.audio_lessons.lesson_tuning import LESSON_MINUTES_CHOICES
 from . import api
 from ...core.constants import EVENT_PREFERENCE_CHANGED
+from ...core.exercises.practice_grid import PracticeGrid
 from ...core.model import UserPreference, User, UserLanguage, UserActivityData
 
 db_session = zeeguu.core.model.db.session
@@ -41,6 +42,14 @@ _PARSED_PREFERENCES = (
         UserPreference.parse_exercise_families,
         f"{UserPreference.EXERCISE_FAMILIES} must be a non-empty comma-separated subset of "
         + ", ".join(UserPreference.EXERCISE_FAMILY_CHOICES),
+        allow_empty=False,
+    ),
+    _ParsedPreference(
+        UserPreference.PRACTICE_GRID,
+        UserPreference.parse_practice_grid,
+        f"{UserPreference.PRACTICE_GRID} must be a comma-separated subset of "
+        "sentences, words, understand, produce, tap, type with at least one of "
+        "sentences/words, understand/produce and tap/type",
         allow_empty=False,
     ),
     _ParsedPreference(
@@ -86,7 +95,7 @@ _PRESENT_PREFERENCES = (
 # Settings whose changes are logged as PREFERENCE_CHANGED events: the study
 # reminder, the notification permission, the daily goal, the lesson length, time
 # to answer and repetition, varying exercise contexts, exercise families,
-# flashcard self-grading, and showing the streak count.
+# flashcard self-grading, the practice grid, and showing the streak count.
 LOGGED_PREFERENCES = UserPreference.STUDY_REMINDER_KEYS + (
     UserPreference.DAILY_GOAL_MINUTES,
     UserPreference.AUDIO_LESSON_MINUTES,
@@ -95,6 +104,7 @@ LOGGED_PREFERENCES = UserPreference.STUDY_REMINDER_KEYS + (
     UserPreference.VARY_EXERCISE_CONTEXTS,
     UserPreference.EXERCISE_FAMILIES,
     UserPreference.FLASHCARD_SELF_GRADE,
+    UserPreference.PRACTICE_GRID,
     UserPreference.SHOW_STREAK_COUNT,
 )
 
@@ -218,14 +228,33 @@ def _apply_validated_preferences(user, validated):
         if key in validated:
             _save_preference(user, key, validated[key])
 
+    _keep_practice_grid_and_families_in_step(user, validated)
+
     dedup_keys = (
         _BOOL_PREFERENCES
-        + (UserPreference.EXERCISE_FAMILIES,)
+        + (UserPreference.EXERCISE_FAMILIES, UserPreference.PRACTICE_GRID)
         + UserPreference.STUDY_REMINDER_KEYS
     )
     for key in dedup_keys:
         if key in validated:
             UserPreference.set_dropping_duplicates(db_session, user, key, validated[key])
+
+
+def _keep_practice_grid_and_families_in_step(user, validated):
+    """A grid also saves its translation into the families, for app builds
+    that only read those (core/exercises/practice_grid.py). Families saved
+    without a grid come from such a build: the grid goes, and is read from
+    the families until a client that knows it saves one again."""
+    grid = PracticeGrid.parse(validated.get(UserPreference.PRACTICE_GRID))
+    if grid is not None:
+        families, self_grade = grid.to_families()
+        validated[UserPreference.EXERCISE_FAMILIES] = families
+        validated[UserPreference.FLASHCARD_SELF_GRADE] = "true" if self_grade else "false"
+    elif (
+        UserPreference.EXERCISE_FAMILIES in validated
+        or UserPreference.FLASHCARD_SELF_GRADE in validated
+    ):
+        UserPreference.drop_practice_grid(db_session, user)
 
 
 def _apply_passthrough_preferences(user, data):

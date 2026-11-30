@@ -5,6 +5,7 @@ import sqlalchemy
 from sqlalchemy import Column, String
 from sqlalchemy.orm.exc import NoResultFound
 
+from zeeguu.core.exercises.practice_grid import PracticeGrid
 from zeeguu.core.model.db import db
 from zeeguu.core.model.user import User
 from zeeguu.logging import log
@@ -62,6 +63,12 @@ class UserPreference(db.Model):
     # Whether flashcard exercises use tap-to-flip self-grading instead of typing.
     # Unset means False.
     FLASHCARD_SELF_GRADE = "flashcard_self_grade"
+    # The practice style as a grid of three choices (core/exercises/practice_grid.py).
+    # Stored only when the last save came from a client that knows it; then
+    # exercise_families and flashcard_self_grade hold its translation for
+    # older app builds. A save from an older build deletes it, and it is read
+    # as the translation of the families.
+    PRACTICE_GRID = "practice_grid"
     # Whether the streak's count of days is shown next to its flame (web:
     # showsStreakCount). Unset means True.
     SHOW_STREAK_COUNT = "show_streak_count"
@@ -214,22 +221,40 @@ class UserPreference(db.Model):
     @classmethod
     def practices_production(cls, user: User):
         """Whether the learner's practice includes producing words, not only
-        recognizing them. Unset families mean all of them, as in the web.
+        recognizing them: from the grid when one is saved, otherwise from the
+        families. Unset families mean all of them, as in the web.
 
         Remembered on the user object for the rest of the request: a word list
         asks it for every word about to be learned."""
         cached = getattr(user, "_practices_production", None)
         if cached is not None:
             return cached
-        row = (
-            cls.query.filter_by(user_id=user.id, key=cls.EXERCISE_FAMILIES)
-            .order_by(cls.id.desc())
-            .first()
-        )
-        families = cls.parse_exercise_families(row.value if row else None)
+        grid = PracticeGrid.parse(cls._newest_value(user, cls.PRACTICE_GRID))
+        if grid is not None:
+            user._practices_production = grid.practices_production()
+            return user._practices_production
+        families = cls.parse_exercise_families(cls._newest_value(user, cls.EXERCISE_FAMILIES))
         chosen = set(families.split(",")) if families else set(cls.EXERCISE_FAMILY_CHOICES)
         user._practices_production = bool(chosen & cls.PRODUCTION_FAMILIES)
         return user._practices_production
+
+    @classmethod
+    def _newest_value(cls, user: User, key: str):
+        row = cls.query.filter_by(user_id=user.id, key=key).order_by(cls.id.desc()).first()
+        return row.value if row else None
+
+    @classmethod
+    def parse_practice_grid(cls, value):
+        """Canonical grid string, or None when not a valid grid."""
+        grid = PracticeGrid.parse(value)
+        return grid.serialize() if grid else None
+
+    @classmethod
+    def drop_practice_grid(cls, session, user: User):
+        """After a save from a build that does not know the grid: its choice,
+        in exercise_families, is the one to read from now on."""
+        for row in cls.query.filter_by(user_id=user.id, key=cls.PRACTICE_GRID).all():
+            session.delete(row)
 
     @classmethod
     def is_filter_disturbing_content_enabled(cls, user: User):
@@ -542,6 +567,15 @@ class UserPreference(db.Model):
 
         if preferences_dict.get(cls.FLASHCARD_SELF_GRADE) not in ("true", "false"):
             preferences_dict[cls.FLASHCARD_SELF_GRADE] = "false"
+
+        # Always present: as saved, or what the families amount to.
+        grid = PracticeGrid.parse(preferences_dict.get(cls.PRACTICE_GRID))
+        if grid is None:
+            grid = PracticeGrid.from_families(
+                preferences_dict[cls.EXERCISE_FAMILIES],
+                preferences_dict[cls.FLASHCARD_SELF_GRADE] == "true",
+            )
+        preferences_dict[cls.PRACTICE_GRID] = grid.serialize()
 
         if preferences_dict.get(cls.SHOW_STREAK_COUNT) not in ("true", "false"):
             preferences_dict[cls.SHOW_STREAK_COUNT] = "true"
