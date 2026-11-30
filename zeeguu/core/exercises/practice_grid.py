@@ -16,6 +16,17 @@ Two things the families cannot say are lost on the way to the old app: the
 direction of sentence exercises (it shows sentences both ways), and tapping
 and typing both on with words alone (its flashcards are either flipped or
 typed; it types them).
+
+TRANSITION SCAFFOLDING, to remove once app builds up to 1.3.23 are no longer
+in use (old builds stay installed long after a newer release ships, so check
+usage, or force an update; don't remove just because 1.3.25 is out):
+  - to_families, from_families and the family constants below
+  - endpoints/user_preferences.py: _keep_practice_grid_and_families_in_step
+  - model/user_preference.py: drop_practice_grid, the families fallback in
+    practices_production, the from_families fallback in all_for_user
+  - web: deriving the grid from exercise_families when practice_grid is absent
+Before removing, backfill a practice_grid row for every user who has only
+families, or they fall back to the default grid.
 """
 
 from dataclasses import dataclass

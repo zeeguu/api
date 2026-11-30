@@ -249,7 +249,9 @@ def _keep_practice_grid_and_families_in_step(user, validated):
     the families until a client that knows it saves one again.
 
     Returns the keys written as a translation, which are not logged as the
-    learner's changes."""
+    learner's changes.
+
+    Transition scaffolding: see core/exercises/practice_grid.py."""
     grid = PracticeGrid.parse(validated.get(UserPreference.PRACTICE_GRID))
     if grid is not None:
         families, self_grade = grid.to_families()

@@ -233,6 +233,7 @@ class UserPreference(db.Model):
         if grid is not None:
             user._practices_production = grid.practices_production()
             return user._practices_production
+        # Transition scaffolding: see core/exercises/practice_grid.py.
         families = cls.parse_exercise_families(cls._newest_value(user, cls.EXERCISE_FAMILIES))
         chosen = set(families.split(",")) if families else set(cls.EXERCISE_FAMILY_CHOICES)
         user._practices_production = bool(chosen & cls.PRODUCTION_FAMILIES)
@@ -252,7 +253,8 @@ class UserPreference(db.Model):
     @classmethod
     def drop_practice_grid(cls, session, user: User):
         """After a save from a build that does not know the grid: its choice,
-        in exercise_families, is the one to read from now on."""
+        in exercise_families, is the one to read from now on.
+        Transition scaffolding: see core/exercises/practice_grid.py."""
         for row in cls.query.filter_by(user_id=user.id, key=cls.PRACTICE_GRID).all():
             session.delete(row)
 
@@ -569,6 +571,7 @@ class UserPreference(db.Model):
             preferences_dict[cls.FLASHCARD_SELF_GRADE] = "false"
 
         # Always present: as saved, or what the families amount to.
+        # Transition scaffolding: see core/exercises/practice_grid.py.
         grid = PracticeGrid.parse(preferences_dict.get(cls.PRACTICE_GRID))
         if grid is None:
             grid = PracticeGrid.from_families(
