@@ -12,6 +12,7 @@ from zeeguu.core.word_scheduling.basicSR.frequency_slots import (
     SlotWord,
     words_to_take_out,
 )
+from zeeguu.core.word_scheduling.reading_evidence import apply_reading_gate
 
 ONE_DAY = 60 * 24
 
@@ -198,6 +199,7 @@ class BasicSRSchedule(db.Model):
                 -Phrase.rank.desc()
             )  # By using the negative for rank, we ensure NULL is last.
         )
+        unscheduled_meanings = apply_reading_gate(unscheduled_meanings, user)
         if limit is None:
             return unscheduled_meanings.all()
         else:
@@ -310,7 +312,7 @@ class BasicSRSchedule(db.Model):
         # since that puts unranked words last
         waiting = [
             SlotWord(uw_id, rank, content)
-            for uw_id, rank, content in light_query()
+            for uw_id, rank, content in apply_reading_gate(light_query(), user)
             .filter(BasicSRSchedule.id == None)
             .filter(Phrase.rank != None)
             .order_by(Phrase.rank)

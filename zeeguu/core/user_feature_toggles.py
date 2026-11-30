@@ -12,6 +12,10 @@ from sqlalchemy.exc import NoResultFound
 
 from .model.cohort import Cohort
 from .model.user import User
+from .word_scheduling.reading_evidence import (
+    READING_GATE_FEATURE,
+    is_reading_gate_enabled,
+)
 
 
 def _csv_env_values(env_var_name):
@@ -47,6 +51,7 @@ def _feature_map():
         "fast_progression": _fast_progression,
         "resolve_disagreements": _resolve_disagreements,
         "vary_exercise_contexts_default": _vary_exercise_contexts_default,
+        READING_GATE_FEATURE: is_reading_gate_enabled,
     }
 
 
