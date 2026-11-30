@@ -137,7 +137,7 @@ class LessonWordsTest(ModelTestMixIn):
 
     def test_completing_the_lesson_schedules_its_words(self):
         # run_in_background runs inline under app.testing.
-        from zeeguu.core.audio_lessons.daily_lesson_generator import DailyLessonGenerator
+        from zeeguu.core.audio_lessons import lesson_lifecycle
 
         lesson = DailyAudioLesson(
             user=self.user, created_by="test", duration_seconds=600, language=self.da, lesson_type="situation"
@@ -147,7 +147,7 @@ class LessonWordsTest(ModelTestMixIn):
         db.session.commit()
 
         self._taught([("kaffe", "coffee", "En kaffe, tak.")])
-        result = DailyLessonGenerator().update_lesson_state_for_user(
+        result = lesson_lifecycle.update_lesson_state_for_user(
             self.user, lesson.id, {"action": "complete"}
         )
 
@@ -176,9 +176,9 @@ class LessonWordsTest(ModelTestMixIn):
         return lesson
 
     def _complete(self, lesson):
-        from zeeguu.core.audio_lessons.daily_lesson_generator import DailyLessonGenerator
+        from zeeguu.core.audio_lessons import lesson_lifecycle
 
-        return DailyLessonGenerator().update_lesson_state_for_user(self.user, lesson.id, {"action": "complete"})
+        return lesson_lifecycle.update_lesson_state_for_user(self.user, lesson.id, {"action": "complete"})
 
     def _counting_model_calls(self, words):
         calls = []

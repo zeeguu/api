@@ -29,7 +29,6 @@ from zeeguu.core.audio_lessons.voice_synthesizer import VoiceSynthesizer
 from zeeguu.core.audio_lessons.word_selector import select_words_for_audio_lesson
 from zeeguu.core.audio_lessons.words_heard import heard_lessons, history_lesson_count, latest_learner_character
 from zeeguu.core.audio_lessons import (
-    lesson_feedback,
     lesson_lifecycle,
     lesson_queries,
     lesson_tuning,
@@ -121,7 +120,9 @@ class DailyLessonGenerator:
         )
 
         # Check if a lesson already exists for today
-        existing_lesson = self.get_todays_lesson_for_user(user, timezone_offset)
+        existing_lesson = lesson_queries.get_todays_lesson_for_user(
+            user, timezone_offset, data_folder=ZEEGUU_DATA_FOLDER
+        )
         if existing_lesson.get("lesson_id"):
             return existing_lesson
         elif existing_lesson.get("error") and existing_lesson.get("status_code") == 404:
@@ -129,7 +130,9 @@ class DailyLessonGenerator:
             log(
                 f"[generate_daily_lesson_for_user] Found stale lesson with missing audio, deleting..."
             )
-            self.delete_todays_lesson_for_user(user, timezone_offset)
+            lesson_lifecycle.delete_todays_lesson_for_user(
+                user, timezone_offset, data_folder=ZEEGUU_DATA_FOLDER
+            )
 
         # Select words for the lesson (only required for vocabulary lessons)
         is_dialogue = canonical_suggestion and lesson_type in ("topic", "situation")
@@ -799,63 +802,3 @@ class DailyLessonGenerator:
         finally:
             for user_word, refusal in pairs_to_fix:
                 self.fix_refused_pair(user_word, refusal)
-
-    def _get_user_day_range_utc(self, timezone_offset=0):
-        return lesson_queries.user_day_range_utc(timezone_offset)
-
-    def _audio_path(self, lesson):
-        return lesson_queries.audio_path(lesson, ZEEGUU_DATA_FOLDER)
-
-    def _format_lesson_response(self, lesson):
-        return lesson_queries.format_lesson_response(lesson, ZEEGUU_DATA_FOLDER)
-
-    _situation_lesson_count = staticmethod(lesson_queries.situation_lesson_count)
-
-    def get_shared_lesson_view(self, share_uuid):
-        return lesson_queries.get_shared_lesson_view(share_uuid, ZEEGUU_DATA_FOLDER)
-
-    def get_daily_lesson_for_user(self, user, lesson_id=None):
-        return lesson_queries.get_daily_lesson_for_user(
-            user, lesson_id=lesson_id, data_folder=ZEEGUU_DATA_FOLDER
-        )
-
-    def today_lesson_exists(self, user, timezone_offset=0):
-        return lesson_queries.today_lesson_exists(user, timezone_offset=timezone_offset)
-
-    def get_todays_lesson_for_user(
-        self, user, timezone_offset=0, include_paused=False, language=None
-    ):
-        return lesson_queries.get_todays_lesson_for_user(
-            user,
-            timezone_offset=timezone_offset,
-            include_paused=include_paused,
-            language=language,
-            data_folder=ZEEGUU_DATA_FOLDER,
-        )
-
-    def delete_todays_lesson_for_user(self, user, timezone_offset=0):
-        return lesson_lifecycle.delete_todays_lesson_for_user(
-            user, timezone_offset=timezone_offset, data_folder=ZEEGUU_DATA_FOLDER
-        )
-
-    def delete_lesson_for_user(self, user, lesson_id):
-        return lesson_lifecycle.delete_lesson_for_user(
-            user, lesson_id, data_folder=ZEEGUU_DATA_FOLDER
-        )
-
-    def get_past_daily_lessons_for_user(
-        self, user, limit=20, offset=0, timezone_offset=0
-    ):
-        return lesson_queries.get_past_daily_lessons_for_user(
-            user,
-            limit=limit,
-            offset=offset,
-            timezone_offset=timezone_offset,
-            data_folder=ZEEGUU_DATA_FOLDER,
-        )
-
-    def record_lesson_feedback(self, user, lesson_id, aspect, value):
-        return lesson_feedback.record_lesson_feedback(user, lesson_id, aspect, value)
-
-    def update_lesson_state_for_user(self, user, lesson_id, state_data):
-        return lesson_lifecycle.update_lesson_state_for_user(user, lesson_id, state_data)

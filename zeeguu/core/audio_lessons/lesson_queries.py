@@ -3,6 +3,7 @@
 import os
 from datetime import datetime, timedelta, timezone
 
+from zeeguu.config import ZEEGUU_DATA_FOLDER
 from zeeguu.core.model import DailyAudioLesson, UserWord
 from zeeguu.core.model.audio_lesson_feedback import AudioLessonFeedback
 from zeeguu.core.model.daily_audio_subscription import DailyAudioSubscription
@@ -38,8 +39,9 @@ def user_day_range_utc(timezone_offset=0):
     return start_of_today_utc, end_of_today_utc
 
 
-def audio_path(lesson, data_folder):
-    return os.path.join(data_folder, "audio", "daily_lessons", f"{lesson.id}.mp3")
+def audio_path(lesson, data_folder=None):
+    folder = ZEEGUU_DATA_FOLDER if data_folder is None else data_folder
+    return os.path.join(folder, "audio", "daily_lessons", f"{lesson.id}.mp3")
 
 
 def extract_segment_words(lesson, *, with_user_metadata):
@@ -124,7 +126,7 @@ def feedback_fields(lesson):
     }
 
 
-def format_lesson_response(lesson, data_folder):
+def format_lesson_response(lesson, data_folder=None):
     """Format a lesson into the standard (owner) response format."""
     if not os.path.exists(audio_path(lesson, data_folder)):
         return {"error": "Audio file not found for this lesson", "status_code": 404}
@@ -173,7 +175,7 @@ def subscription_fields(user, timezone_offset, has_lesson_today, is_paused, lang
     }
 
 
-def get_shared_lesson_view(share_uuid, data_folder):
+def get_shared_lesson_view(share_uuid, data_folder=None):
     """Public-safe view for share links: no owner playback state, no UserWord rows.
     Looked up by share_uuid (not integer id) to prevent enumeration."""
     lesson = DailyAudioLesson.query.filter_by(share_uuid=share_uuid).first()
@@ -197,7 +199,7 @@ def get_shared_lesson_view(share_uuid, data_folder):
     }
 
 
-def get_daily_lesson_for_user(user, lesson_id=None, *, data_folder):
+def get_daily_lesson_for_user(user, lesson_id=None, *, data_folder=None):
     """Get a daily audio lesson for a user (specific ID or most recent)."""
     if lesson_id:
         try:
@@ -238,7 +240,7 @@ def today_lesson_exists(user, timezone_offset=0):
 
 
 def get_todays_lesson_for_user(
-    user, timezone_offset=0, include_paused=False, language=None, *, data_folder
+    user, timezone_offset=0, include_paused=False, language=None, *, data_folder=None
 ):
     """Get today's daily audio lesson for a user (or waiting paused lesson)."""
     if language is None:
@@ -304,7 +306,7 @@ def get_todays_lesson_for_user(
 
 
 def get_past_daily_lessons_for_user(
-    user, limit=20, offset=0, timezone_offset=0, *, data_folder
+    user, limit=20, offset=0, timezone_offset=0, *, data_folder=None
 ):
     """Get past daily audio lessons for a user with pagination."""
     try:

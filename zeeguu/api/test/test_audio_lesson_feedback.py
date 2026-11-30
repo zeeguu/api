@@ -158,10 +158,10 @@ def test_choosing_a_situation_does_not_turn_lessons_back_on(logged_in_client):
 
 
 def test_situation_lesson_count_is_the_current_run(logged_in_client):
-    from zeeguu.core.audio_lessons.daily_lesson_generator import DailyLessonGenerator
+    from zeeguu.core.audio_lessons.lesson_queries import situation_lesson_count
 
     def count(lesson_id):
-        return DailyLessonGenerator._situation_lesson_count(DailyAudioLesson.query.get(lesson_id))
+        return situation_lesson_count(DailyAudioLesson.query.get(lesson_id))
 
     _lesson_for(logged_in_client.email)
     _lesson_for(logged_in_client.email)
