@@ -503,6 +503,138 @@ def _version_at_level(original, level):
     return original
 
 
+def _resolve_target_cefr_level(user, target_language, target_language_str):
+    """The CEFR level the user reads at in target_language, defaulting to A1 on error."""
+    try:
+        user_level = user.cefr_level_for_language(target_language)
+        log(f"User {user.id} CEFR level for {target_language_str}: {user_level}")
+        return user_level
+    except Exception as e:
+        log(f"Error getting CEFR level for user {user.id} in {target_language_str}: {e}")
+        log("Defaulting to A1 level")
+        return "A1"
+
+
+def _resolve_translation_source(article_id, url, target_language):
+    """
+    Resolve source content for translation from a stored Article or an external URL.
+
+    Returns a dict with either:
+      - {"native_source_article": Article} when switching back to the article's own language
+      - {"article_content", "article_title", "source_language", "cache_base_url",
+         "source_article", "downloaded"}
+    """
+    from zeeguu.core.content_retriever import download_and_parse
+    from zeeguu.core.model.article import Article
+
+    if article_id:
+        requested_article = Article.find_by_id(article_id)
+        if not requested_article:
+            flask.abort(404, "Article not found")
+        # Translate from the original, not from a simplified or translated
+        # version of it: the translation is simplified to the target level
+        # anyway, and keying the cache on the original's url gives every version
+        # the same translation.
+        source_article = _original_of(requested_article)
+        # Back in the language the article was written in: the reader gets the
+        # real text, not a translation of a translation. Only from another
+        # language: asking for an article's own language adapts its level.
+        if (
+            source_article.language_id == target_language.id
+            and requested_article.language_id != target_language.id
+        ):
+            return {"native_source_article": source_article}
+        return {
+            "article_content": source_article.content,
+            "article_title": source_article.title,
+            "source_language": source_article.language.code,
+            "cache_base_url": source_article.url.as_string(),
+            "source_article": source_article,
+            "downloaded": None,
+        }
+
+    try:
+        downloaded = download_and_parse(url)
+        article_content = downloaded.text
+        text = re.sub(HTML_TAG_CLEANR, "", article_content)
+        source_language = detect(text)
+    except Exception as e:
+        log(f"Failed to fetch article for translation ({url}): {e}")
+        flask.abort(502, "Could not retrieve the article to translate")
+
+    return {
+        "article_content": article_content,
+        "article_title": downloaded.title,
+        "source_language": source_language,
+        "cache_base_url": url,
+        "source_article": None,
+        "downloaded": downloaded,
+    }
+
+
+def _find_cached_translation(user, translated_url_key, url):
+    """Return user_article_info for an already-cached translation, or None."""
+    from zeeguu.core.model.article import Article
+    from zeeguu.core.model.url import Url
+
+    try:
+        existing_url = Url.find(translated_url_key)
+        if not existing_url:
+            return None
+        existing_article = Article.find_usable_translation(
+            db_session, translated_url_key
+        )
+        if not existing_article:
+            return None
+        log(f"Found existing translated article for {url}")
+        uai = UserArticle.user_article_info(user, existing_article, with_content=True)
+        uai["is_translated"] = True
+        # Extract source language from url#translated-from-SOURCE-to-TARGET-LEVEL
+        try:
+            fragment = translated_url_key.split("#")[1]
+            parts = fragment.split("-")
+            uai["source_language"] = parts[2] if len(parts) > 2 else "unknown"
+        except Exception:
+            uai["source_language"] = "unknown"
+        return uai
+    except Exception:
+        # No existing translation found, continue with creating a new one
+        return None
+
+
+def _build_translated_summary(result):
+    """Use LLM-generated summary if available, otherwise derive a plain-text snippet."""
+    if "summary" in result and result["summary"]:
+        return result["summary"]
+
+    from bs4 import BeautifulSoup
+
+    clean_content = BeautifulSoup(result["content"], "html.parser").get_text()
+    return clean_content[:200] + "..." if len(clean_content) > 200 else clean_content
+
+
+def _resolve_translated_image(downloaded, source_article):
+    """
+    Carry over the main image: extract from a freshly downloaded article, or
+    reuse the stored article's image on the article_id path.
+    Resolved before saving: Url.find_or_create commits, and must not run inside
+    save_translated_article's savepoint.
+    """
+    from zeeguu.core.model.url import Url
+
+    if downloaded is not None:
+        from zeeguu.core.content_retriever.article_downloader import (
+            extract_article_image,
+        )
+
+        main_img_url = extract_article_image(downloaded)
+        if main_img_url and main_img_url != "":
+            return Url.find_or_create(db_session, main_img_url)
+    elif source_article and source_article.img_url:
+        return source_article.img_url
+    return None
+
+
 # ---------------------------------------------------------------------------
 @api.route("/translate_and_adapt_article", methods=["POST"])
 # ---------------------------------------------------------------------------
@@ -525,7 +657,7 @@ def translate_and_adapt_article():
         translate_and_adapt,
     )
     from zeeguu.core.model.article import Article
-    from zeeguu.core.content_retriever import download_and_parse
+    from zeeguu.core.model.url import Url
 
     url = request.form.get("url")
     article_id = request.form.get("article_id")
@@ -540,54 +672,26 @@ def translate_and_adapt_article():
     # The level the user reads at in the target language, not in the language
     # they learn now: switching language with an article open translates it
     # into the new language (Danish B2 -> French A2).
-    try:
-        user_level = user.cefr_level_for_language(target_language)
-        log(f"User {user.id} CEFR level for {target_language_str}: {user_level}")
-    except Exception as e:
-        log(f"Error getting CEFR level for user {user.id} in {target_language_str}: {e}")
-        user_level = "A1"  # Default to A1 if there's an error
-        log(f"Defaulting to A1 level")
+    user_level = _resolve_target_cefr_level(user, target_language, target_language_str)
 
     # Resolve the source article. Prefer an article we already have in the DB:
     # re-downloading is fragile (the URL may be a Zeeguu reader link, paywalled,
     # or a JS page readability can't parse) and we already hold parsed content.
     # `downloaded` stays None on the article_id path so we know to reuse the
     # stored image instead of re-extracting one.
-    downloaded = None
-    source_article = None
-    if article_id:
-        requested_article = Article.find_by_id(article_id)
-        if not requested_article:
-            flask.abort(404, "Article not found")
-        # Translate from the original, not from a simplified or translated
-        # version of it: the translation is simplified to the target level
-        # anyway, and keying the cache on the original's url gives every version
-        # the same translation.
-        source_article = _original_of(requested_article)
-        # Back in the language the article was written in: the reader gets the
-        # real text, not a translation of a translation. Only from another
-        # language: asking for an article's own language adapts its level.
-        if (
-            source_article.language_id == target_language.id
-            and requested_article.language_id != target_language.id
-        ):
-            article = _version_at_level(source_article, user_level)
-            return json_result(UserArticle.user_article_info(user, article, with_content=True))
-        article_content = source_article.content
-        article_title = source_article.title
-        source_language = source_article.language.code
-        cache_base_url = source_article.url.as_string()
-    else:
-        cache_base_url = url
-        try:
-            downloaded = download_and_parse(url)
-            article_content = downloaded.text
-            article_title = downloaded.title
-            text = re.sub(HTML_TAG_CLEANR, "", article_content)
-            source_language = detect(text)
-        except Exception as e:
-            log(f"Failed to fetch article for translation ({url}): {e}")
-            flask.abort(502, "Could not retrieve the article to translate")
+    source_info = _resolve_translation_source(article_id, url, target_language)
+    if "native_source_article" in source_info:
+        article = _version_at_level(source_info["native_source_article"], user_level)
+        return json_result(
+            UserArticle.user_article_info(user, article, with_content=True)
+        )
+
+    article_content = source_info["article_content"]
+    article_title = source_info["article_title"]
+    source_language = source_info["source_language"]
+    cache_base_url = source_info["cache_base_url"]
+    source_article = source_info["source_article"]
+    downloaded = source_info["downloaded"]
 
     # Create a unique identifier for this translated article
     # Based on source language, target language and CEFR level so translations can be shared between users
@@ -596,37 +700,9 @@ def translate_and_adapt_article():
         f"{cache_base_url}#translated-from-{source_language}-to-{target_language_str}-{user_level}"
     )
 
-    from zeeguu.core.model.url import Url
-
-    # Check if we already have a translated version for this user
-    #
-    try:
-        existing_url = Url.find(translated_url_key)
-        if existing_url:
-            existing_article = Article.find_usable_translation(db_session, translated_url_key)
-            if existing_article:
-                log(f"Found existing translated article for {url}")
-                uai = UserArticle.user_article_info(
-                    user, existing_article, with_content=True
-                )
-                uai["is_translated"] = True
-                # Extract source language from the URL key format: url#translated-from-SOURCE-to-TARGET-LEVEL
-                try:
-                    # Parse the URL fragment to get source language
-                    fragment = translated_url_key.split("#")[
-                        1
-                    ]  # Get "translated-from-SOURCE-to-TARGET-LEVEL"
-                    parts = fragment.split("-")
-                    # Format is: translated-from-SOURCE-to-TARGET-LEVEL
-                    # So source language is at index 2
-                    source_lang = parts[2] if len(parts) > 2 else "unknown"
-                    uai["source_language"] = source_lang
-                except:
-                    uai["source_language"] = "unknown"  # Fallback if parsing fails
-                return json_result(uai)
-    except:
-        # No existing translation found, continue with creating a new one
-        pass
+    cached_uai = _find_cached_translation(user, translated_url_key, url)
+    if cached_uai:
+        return json_result(cached_uai)
 
     if article_content and len(article_content) > MAX_ARTICLE_CHARS_FOR_LLM:
         # The translation has to come back in one reply, and a text this long
@@ -665,10 +741,7 @@ def translate_and_adapt_article():
             save_translated_article,
         )
 
-        # Create URL and language objects with unique translated URL
         translated_url = Url.find_or_create(db_session, translated_url_key)
-
-        # Create Source object just like find_or_create does
         source_type = SourceType.find_by_type(SourceType.ARTICLE)
         source = Source.find_or_create(
             db_session,
@@ -677,36 +750,8 @@ def translate_and_adapt_article():
             target_language,
             0,
         )
-
-        # Use LLM-generated summary if available, otherwise create from content
-        if "summary" in result and result["summary"]:
-            clean_summary = result["summary"]
-        else:
-            # Fallback: create summary from content
-            from bs4 import BeautifulSoup
-
-            clean_content = BeautifulSoup(result["content"], "html.parser").get_text()
-            clean_summary = (
-                clean_content[:200] + "..."
-                if len(clean_content) > 200
-                else clean_content
-            )
-
-        # Carry over the main image: extract it from a freshly downloaded
-        # article, or reuse the stored article's image on the article_id path.
-        # Resolved before saving: Url.find_or_create commits, and must not run
-        # inside save_translated_article's savepoint.
-        img_url = None
-        if downloaded is not None:
-            from zeeguu.core.content_retriever.article_downloader import (
-                extract_article_image,
-            )
-
-            main_img_url = extract_article_image(downloaded)
-            if main_img_url and main_img_url != "":
-                img_url = Url.find_or_create(db_session, main_img_url)
-        elif source_article and source_article.img_url:
-            img_url = source_article.img_url
+        clean_summary = _build_translated_summary(result)
+        img_url = _resolve_translated_image(downloaded, source_article)
 
         def make_translated_article():
             # Create article with proper source (like find_or_create does)
@@ -738,12 +783,8 @@ def translate_and_adapt_article():
 
         # Use the same user_article_info flow as find_or_create_article
         uai = UserArticle.user_article_info(user, article, with_content=True)
-
-        # Mark it as translated
         uai["is_translated"] = True
         uai["source_language"] = source_language
-
-        # Return in the format expected by frontend (like find_or_create_article)
         return json_result(uai)
 
     except Exception as e:
