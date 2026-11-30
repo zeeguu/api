@@ -89,3 +89,33 @@ def without_l2_tags(text):
     """The text with the <l2> tags around a span removed, the span and its
     punctuation kept."""
     return L2_SPAN.sub(r"\1\2", text)
+
+
+def as_written(lines):
+    """
+    Expanded lines (SpokenLines and blank lines "") written out, with the
+    segments of a Teacher sentence (spoken_lines) joined back into one line,
+    their learned-language spans in <l2> tags again: the sentence as it was
+    written, followed by the pause after its last segment.
+    """
+    out = []
+    pieces = []
+    for line in lines:
+        if not isinstance(line, SpokenLine):
+            out.append(str(line))
+            continue
+        if line.voice == TEACHER_L2 and (pieces or line.joined):
+            # The punctuation after the span outside the tag again, as it was
+            # written: the check read "<l2>après;</l2>" as a misspelling
+            words, punctuation = re.match(r"(.*?)([.,!?;:…]*)$", line.text, re.DOTALL).groups()
+            pieces.append(f"<l2>{words}</l2>{punctuation}")
+        else:
+            pieces.append(line.text)
+        if line.joined:
+            continue
+        if len(pieces) == 1:
+            out.append(str(line))
+        else:
+            out.append(str(SpokenLine(TEACHER, " ".join(pieces), line.pause)))
+        pieces = []
+    return "\n".join(out).strip() + "\n"

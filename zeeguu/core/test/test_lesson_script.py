@@ -543,6 +543,29 @@ def test_guillemets_are_plain_quotation_marks():
     ]
 
 
+def test_as_written_joins_a_teacher_sentence_back_with_its_tags():
+    from zeeguu.core.audio_lessons.lesson_script.spoken_line import as_written
+
+    lines = expand_lines("Teacher: Here <l2>vokser</l2> means grows.\nTeacherL2: vokser\nMan: Den vokser. [answer]", VALUES)
+    assert as_written(lines).splitlines() == [
+        "Teacher: Here <l2>vokser</l2> means grows. [1 seconds]",
+        "TeacherL2: vokser [4 seconds]",  # a line of its own (v7) stays one
+        "Man: Den vokser. [3 seconds]",
+        "Man: Den vokser. [3 seconds]",
+    ]
+
+
+def test_above_a0_a_challenge_that_says_its_answer_in_l2_tags_is_refused():
+    # The learner would repeat it, not say it (5 of 40 v8 drafts)
+    with pytest.raises(MarkupError, match="says it in <l2> tags"):
+        expand("Teacher: Say: <l2>Der Einzelne zählt.</l2>\nMan: Der Einzelne zählt. [answer]", VALUES)
+
+
+def test_above_a0_a_challenge_may_quote_a_word_of_its_answer():
+    lines = expand("Teacher: Say that you would like <l2>kaffe</l2>.\nMan: Jeg vil gerne have kaffe. [answer]", VALUES)
+    assert "Man: Jeg vil gerne have kaffe." in lines
+
+
 def test_a_french_teachers_quotation_marks_and_l2_span_in_one_line():
     # Why a tag and not «chevrons»: here « » quote French, <l2> marks Danish
     assert spoken_lines("teacher", "Le mot «café» se dit <l2>kaffe</l2>.", 1) == [

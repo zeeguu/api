@@ -12,7 +12,7 @@ from zeeguu.core.audio_lessons.lesson_script.markers import (
 )
 from zeeguu.core.audio_lessons.lesson_script.spoken_line import L2_SPAN, SpokenLine, spoken_lines, without_l2_tags
 from zeeguu.core.audio_lessons.lesson_script.time_to_answer import time_to_answer
-from zeeguu.core.audio_lessons.lesson_script.voices import TEACHER, TEACHERS
+from zeeguu.core.audio_lessons.lesson_script.voices import TEACHER, TEACHER_L2, TEACHERS
 from zeeguu.core.audio_lessons.words_heard import words_of
 
 _PAUSE = re.compile(r"\s*\[([0-9.]+)\s*seconds?\]", re.IGNORECASE)
@@ -131,6 +131,12 @@ def expand_lines(script, values, dialogue=None, learner=None, known_words=None):
             # time to answer. Not the learner's own line before it (two
             # answers in a row): that one already has its pause.
             prompt = next((i for i in range(len(out) - 1, -1, -1) if out[i]), None)
+            if learner is None and prompt is not None and _gives_the_answer_away(out, prompt, text):
+                problems.append(
+                    f"{line!r}: its challenge says it in <l2> tags; the challenge says what to "
+                    "say in the Teacher's language, and only the answer is in the learned language"
+                )
+                continue
             if prompt is not None and isinstance(out[prompt], SpokenLine) and out[prompt].voice != (learner or voice):
                 out[prompt] = replace(out[prompt], pause=time_to_answer(text, values))
             out += [SpokenLine(voice, text, values["repeat_pause"])] * values["answer_repeats"]
@@ -144,6 +150,27 @@ def expand_lines(script, values, dialogue=None, learner=None, known_words=None):
         raise MarkupError("; ".join(problems))
     return out
 
+
+
+def _gives_the_answer_away(out, prompt, answer):
+    """
+    Whether the Teacher sentence that ends at out[prompt] says most of the
+    answer in <l2> spans ("Say: <l2>Der Einzelne zählt.</l2>"): the learner
+    then repeats it instead of saying it. 5 of 40 word lesson drafts with
+    prompt v8 did it on every challenge, and the correctness check passed
+    them (zeeguu-experiments audio-lessons/2026-11-28-word-lesson-markers).
+    Only above A0 (learner None): an A0 challenge may well quote a word of
+    its answer the learner has just been taught.
+    """
+    start = prompt
+    while start > 0 and isinstance(out[start - 1], SpokenLine) and out[start - 1].joined:
+        start -= 1
+    quoted = set()
+    for line in out[start:prompt + 1]:
+        if isinstance(line, SpokenLine) and line.voice == TEACHER_L2:
+            quoted |= set(words_of(line.text))
+    answer_words = words_of(answer)
+    return len(answer_words) >= 2 and sum(w in quoted for w in answer_words) >= 0.6 * len(answer_words)
 
 
 def foreign_l2_spans(script, dialogue, known_words):
