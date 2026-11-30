@@ -76,6 +76,120 @@ def _build_bookmark_dict_for_example(user, user_word, example_sentence_obj):
     return bookmark_dict
 
 
+def _format_pregenerated_examples(user, user_word, db_examples, current_context):
+    """Format DB-cached examples and attach pre-created bookmarks."""
+    examples = []
+    ai_generator_id = None
+    llm_model = "database"
+    prompt_version = "pregenerated"
+
+    for db_example in db_examples:
+        # Skip examples that duplicate the current exercise context
+        if db_example.sentence.strip().lower() == current_context:
+            continue
+
+        example_dict = {
+            "id": db_example.id,  # Include the sentence ID
+            "sentence": db_example.sentence,
+            "translation": db_example.translation,
+            "cefr_level": db_example.cefr_level,
+            "llm_model": (
+                db_example.ai_generator.model_name
+                if db_example.ai_generator
+                else "unknown"
+            ),
+            "prompt_version": (
+                db_example.ai_generator.prompt_version
+                if db_example.ai_generator
+                else "unknown"
+            ),
+        }
+
+        # Pre-create bookmark so frontend can render instantly on swipe
+        bookmark_dict = _build_bookmark_dict_for_example(user, user_word, db_example)
+        if bookmark_dict:
+            example_dict["bookmark"] = bookmark_dict
+
+        examples.append(example_dict)
+
+        # Use the first example's ai_generator_id for consistency
+        if not ai_generator_id and db_example.ai_generator:
+            ai_generator_id = db_example.ai_generator.id
+            llm_model = db_example.ai_generator.model_name
+            prompt_version = db_example.ai_generator.prompt_version
+
+    return examples, ai_generator_id, llm_model, prompt_version
+
+
+def _generate_and_save_examples(user_word, cefr_level):
+    """Generate examples via LLM, filter to anchorable ones, and commit them to the DB."""
+    origin_word = user_word.meaning.origin.content
+    translation = user_word.meaning.translation.content
+    origin_lang = user_word.meaning.origin.language.code
+    translation_lang = user_word.meaning.translation.language.code
+
+    llm_service = get_llm_service(**INTERACTIVE_LLM)
+    examples = llm_service.generate_examples(
+        word=origin_word,
+        translation=translation,
+        source_lang=origin_lang,
+        target_lang=translation_lang,
+        cefr_level=cefr_level,
+        prompt_version=CURRENT_PROMPT_VERSION,
+    )
+    examples = anchorable_examples(
+        examples, origin_word, user_word.meaning.origin.language
+    )
+
+    # Extract model and version from first example (they're all the same)
+    llm_model = examples[0]["llm_model"] if examples else "unknown"
+    prompt_version = examples[0]["prompt_version"] if examples else "v1"
+
+    # Find or create AIGenerator record
+    ai_generator = AIGenerator.find_or_create(
+        db_session,
+        llm_model,
+        prompt_version,
+        description="Real-time example generation for language learning",
+    )
+
+    # Save the generated examples to database for future use
+    saved_examples = []
+    for example in examples:
+        example_sentence = ExampleSentence.create_ai_generated(
+            db_session,
+            sentence=example["sentence"],
+            language=user_word.meaning.origin.language,
+            meaning=user_word.meaning,
+            ai_generator=ai_generator,
+            translation=example.get("translation"),
+            cefr_level=example.get("cefr_level", cefr_level),
+            commit=False,
+        )
+        saved_examples.append(example_sentence)
+
+    db_session.commit()
+    return examples, saved_examples, ai_generator, llm_model, prompt_version
+
+
+def _attach_bookmarks_to_generated(
+    user, user_word, examples, saved_examples, current_context
+):
+    """Attach saved DB IDs and pre-created bookmarks, skipping current-context duplicates."""
+    filtered_examples = []
+    for i, example in enumerate(examples):
+        if example["sentence"].strip().lower() == current_context:
+            continue
+        example["id"] = saved_examples[i].id
+        bookmark_dict = _build_bookmark_dict_for_example(
+            user, user_word, saved_examples[i]
+        )
+        if bookmark_dict:
+            example["bookmark"] = bookmark_dict
+        filtered_examples.append(example)
+    return filtered_examples
+
+
 @api.route("/alternative_sentences/<user_word_id>", methods=["GET"])
 @cross_domain
 @requires_session
@@ -97,8 +211,6 @@ def alternative_sentences(user_word_id):
 
     origin_word = user_word.meaning.origin.content
     translation = user_word.meaning.translation.content
-    origin_lang = user_word.meaning.origin.language.code
-    translation_lang = user_word.meaning.translation.language.code
 
     # Get the current context so we can exclude it from alternatives
     current_context = ""
@@ -111,52 +223,16 @@ def alternative_sentences(user_word_id):
 
     # Pre-generated examples first, never above the level. With none at or
     # below it, new ones are written at it below (the nightly job prefetches).
-    db_examples = usable_examples_query(user_word.meaning_id, cefr_level).limit(MAX_EXAMPLES_ALTERNATIVE).all()
+    db_examples = (
+        usable_examples_query(user_word.meaning_id, cefr_level)
+        .limit(MAX_EXAMPLES_ALTERNATIVE)
+        .all()
+    )
 
     if db_examples:
-        # Format database examples
-        examples = []
-        ai_generator_id = None
-        llm_model = "database"
-        prompt_version = "pregenerated"
-
-        for db_example in db_examples:
-            # Skip examples that duplicate the current exercise context
-            if db_example.sentence.strip().lower() == current_context:
-                continue
-
-            example_dict = {
-                "id": db_example.id,  # Include the sentence ID
-                "sentence": db_example.sentence,
-                "translation": db_example.translation,
-                "cefr_level": db_example.cefr_level,
-                "llm_model": (
-                    db_example.ai_generator.model_name
-                    if db_example.ai_generator
-                    else "unknown"
-                ),
-                "prompt_version": (
-                    db_example.ai_generator.prompt_version
-                    if db_example.ai_generator
-                    else "unknown"
-                ),
-            }
-
-            # Pre-create bookmark so frontend can render instantly on swipe
-            bookmark_dict = _build_bookmark_dict_for_example(
-                user, user_word, db_example
-            )
-            if bookmark_dict:
-                example_dict["bookmark"] = bookmark_dict
-
-            examples.append(example_dict)
-
-            # Use the first example's ai_generator_id for consistency
-            if not ai_generator_id and db_example.ai_generator:
-                ai_generator_id = db_example.ai_generator.id
-                llm_model = db_example.ai_generator.model_name
-                prompt_version = db_example.ai_generator.prompt_version
-
+        examples, ai_generator_id, llm_model, prompt_version = (
+            _format_pregenerated_examples(user, user_word, db_examples, current_context)
+        )
         return json_result(
             {
                 "user_word_id": user_word_id,
@@ -176,49 +252,9 @@ def alternative_sentences(user_word_id):
     )
 
     try:
-        # Get the LLM service
-        llm_service = get_llm_service(**INTERACTIVE_LLM)
-
-        # Generate examples
-        examples = llm_service.generate_examples(
-            word=origin_word,
-            translation=translation,
-            source_lang=origin_lang,
-            target_lang=translation_lang,
-            cefr_level=cefr_level,
-            prompt_version=CURRENT_PROMPT_VERSION,
+        examples, saved_examples, ai_generator, llm_model, prompt_version = (
+            _generate_and_save_examples(user_word, cefr_level)
         )
-        examples = anchorable_examples(examples, origin_word, user_word.meaning.origin.language)
-
-        # Extract model and version from first example (they're all the same)
-        llm_model = examples[0]["llm_model"] if examples else "unknown"
-        prompt_version = examples[0]["prompt_version"] if examples else "v1"
-
-        # Find or create AIGenerator record
-        ai_generator = AIGenerator.find_or_create(
-            db_session,
-            llm_model,
-            prompt_version,
-            description="Real-time example generation for language learning",
-        )
-
-        # Save the generated examples to database for future use
-        saved_examples = []
-        for example in examples:
-            example_sentence = ExampleSentence.create_ai_generated(
-                db_session,
-                sentence=example["sentence"],
-                language=user_word.meaning.origin.language,
-                meaning=user_word.meaning,
-                ai_generator=ai_generator,
-                translation=example.get("translation"),
-                cefr_level=example.get("cefr_level", cefr_level),
-                commit=False,
-            )
-            saved_examples.append(example_sentence)
-
-        # Commit all the new examples
-        db_session.commit()
         log(
             f"Saved {len(examples)} real-time generated examples to database for user_word {user_word_id}"
         )
@@ -235,18 +271,9 @@ def alternative_sentences(user_word_id):
                 {"error": "UserWord not found or unauthorized"}, status=404
             )
 
-        # Add IDs and pre-created bookmarks, skipping duplicates of current context
-        filtered_examples = []
-        for i, example in enumerate(examples):
-            if example["sentence"].strip().lower() == current_context:
-                continue
-            example["id"] = saved_examples[i].id
-            bookmark_dict = _build_bookmark_dict_for_example(
-                user, user_word, saved_examples[i]
-            )
-            if bookmark_dict:
-                example["bookmark"] = bookmark_dict
-            filtered_examples.append(example)
+        filtered_examples = _attach_bookmarks_to_generated(
+            user, user_word, examples, saved_examples, current_context
+        )
 
         return json_result(
             {
