@@ -2,13 +2,15 @@
 
 import os
 
+from zeeguu.config import ZEEGUU_DATA_FOLDER
 from zeeguu.core.audio_lessons.lesson_queries import user_day_range_utc
 from zeeguu.core.model import db, DailyAudioLesson
 from zeeguu.logging import log
 
 
-def delete_todays_lesson_for_user(user, timezone_offset=0, *, data_folder):
+def delete_todays_lesson_for_user(user, timezone_offset=0, *, data_folder=None):
     """Delete today's daily audio lesson for a user."""
+    folder = ZEEGUU_DATA_FOLDER if data_folder is None else data_folder
     start_of_today_utc, end_of_today_utc = user_day_range_utc(timezone_offset)
 
     lesson = (
@@ -26,10 +28,10 @@ def delete_todays_lesson_for_user(user, timezone_offset=0, *, data_folder):
         # the way" before regenerating, and a 404 would block that.
         return {"message": "No lesson found for today to delete"}
 
-    return _delete_lesson(lesson, user, data_folder)
+    return _delete_lesson(lesson, user, folder)
 
 
-def delete_lesson_for_user(user, lesson_id, *, data_folder):
+def delete_lesson_for_user(user, lesson_id, *, data_folder=None):
     """
     Delete one of the user's own daily audio lessons by id.
 
@@ -37,11 +39,12 @@ def delete_lesson_for_user(user, lesson_id, *, data_folder):
     be listened to), which the today-only lookup above never finds -- so the
     client names the lesson it is actually showing.
     """
+    folder = ZEEGUU_DATA_FOLDER if data_folder is None else data_folder
     lesson = DailyAudioLesson.query.filter_by(id=lesson_id, user_id=user.id).first()
     if not lesson:
         return {"error": "Lesson not found", "status_code": 404}
 
-    return _delete_lesson(lesson, user, data_folder)
+    return _delete_lesson(lesson, user, folder)
 
 
 def _delete_lesson(lesson, user, data_folder):

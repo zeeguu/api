@@ -56,6 +56,7 @@ from zeeguu.core.model import (
     DailyAudioSubscription,
     AudioLessonGenerationProgress,
 )
+from zeeguu.core.audio_lessons import lesson_queries
 from zeeguu.core.audio_lessons.daily_lesson_generator import DailyLessonGenerator
 from zeeguu.core.audio_lessons.script_generator import VALID_LESSON_TYPES
 from zeeguu.core.audio_lessons.suggestion_validator import validate_suggestion
@@ -130,7 +131,7 @@ def generate_for_user(user, lesson_type, raw_suggestion, timezone_offset):
     # Pause gate (before any LLM work): skip if today's lesson already exists,
     # or if generation is paused (most recent lesson not engaged with) — so
     # unheard lessons don't pile up until the learner returns.
-    if generator.today_lesson_exists(user, timezone_offset):
+    if lesson_queries.today_lesson_exists(user, timezone_offset):
         return "exists"
     if DailyAudioLesson.waiting_paused_for(user, user.learned_language.id):
         return "skipped:paused"
@@ -232,7 +233,7 @@ for index, user_id in enumerate(user_ids, start=1):
         if DRY_RUN:
             # Read-only: don't create a progress record or generate. Engagement
             # pause + today-exists gates are #643's (reused here).
-            if generator.today_lesson_exists(user, timezone_offset):
+            if lesson_queries.today_lesson_exists(user, timezone_offset):
                 output(f"{index}. {user.name} [{language.name}] — already has today's lesson")
                 counts["exists"] += 1
                 continue

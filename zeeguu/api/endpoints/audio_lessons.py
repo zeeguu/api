@@ -7,7 +7,12 @@ from zeeguu.api.utils.background import run_in_background
 from zeeguu.api.utils.json_result import json_result
 from zeeguu.api.utils.route_wrappers import cross_domain, requires_session
 from zeeguu.config import ZEEGUU_DATA_FOLDER
-from zeeguu.core.audio_lessons import og_image
+from zeeguu.core.audio_lessons import (
+    lesson_feedback,
+    lesson_lifecycle,
+    lesson_queries,
+    og_image,
+)
 from zeeguu.core.audio_lessons.daily_lesson_generator import DailyLessonGenerator
 from zeeguu.core.audio_lessons.script_generator import VALID_LESSON_TYPES, THREE_WORDS_LESSON
 from zeeguu.core.audio_lessons.suggestion_validator import validate_suggestion
@@ -182,10 +187,9 @@ def get_daily_lesson():
     - lesson_id (optional): specific lesson ID to retrieve
     """
     user = User.find_by_id(flask.g.user_id)
-    generator = DailyLessonGenerator()
     lesson_id = flask.request.args.get("lesson_id")
 
-    result = generator.get_daily_lesson_for_user(user, lesson_id)
+    result = lesson_queries.get_daily_lesson_for_user(user, lesson_id)
 
     # Check if there's a specific status code to return
     status_code = result.pop("status_code", 200)
@@ -198,7 +202,7 @@ def get_daily_lesson():
 def get_shared_audio_lesson(share_uuid):
     """Public read-only view of a shared lesson. Keyed on share_uuid so
     integer lesson IDs can't be enumerated."""
-    result = DailyLessonGenerator().get_shared_lesson_view(share_uuid)
+    result = lesson_queries.get_shared_lesson_view(share_uuid)
     status_code = result.pop("status_code", 200)
     return json_result(result), status_code
 
@@ -294,7 +298,7 @@ def shared_lesson_preview(share_uuid):
     nginx routes link-preview bots (WhatsApp, Slack, …) hitting zeeguu.org/shared-lesson/<uuid>
     here; real users get the SPA. A missing lesson (or a human who lands here) is
     redirected to the app."""
-    view = DailyLessonGenerator().get_shared_lesson_view(share_uuid)
+    view = lesson_queries.get_shared_lesson_view(share_uuid)
     if view.get("error"):
         return flask.redirect(f"{SHARE_WEB_ORIGIN}/shared-lesson/{share_uuid}", code=302)
     response = flask.Response(_preview_html(view, share_uuid), mimetype="text/html")
@@ -306,7 +310,7 @@ def shared_lesson_preview(share_uuid):
 @cross_domain
 def shared_lesson_image(share_uuid):
     """1200x630 Open Graph card for a shared lesson, rendered once and cached."""
-    view = DailyLessonGenerator().get_shared_lesson_view(share_uuid)
+    view = lesson_queries.get_shared_lesson_view(share_uuid)
     if view.get("error"):
         return flask.Response("Not found", status=404)
     path = og_image.ensure_cached_card(view, ZEEGUU_DATA_FOLDER)
@@ -332,7 +336,6 @@ def get_todays_lesson():
       send the code it's currently displaying, to avoid races on language switch.
     """
     user = User.find_by_id(flask.g.user_id)
-    generator = DailyLessonGenerator()
 
     # Get timezone offset from query parameter (default to 0 for UTC)
     timezone_offset = flask.request.args.get("timezone_offset", 0, type=int)
@@ -343,7 +346,7 @@ def get_todays_lesson():
     # include_paused: when there's no lesson today but the last one wasn't
     # engaged with (< halfway), surface it flagged `paused` so the app shows the
     # waiting lesson rather than triggering a new generation.
-    result = generator.get_todays_lesson_for_user(
+    result = lesson_queries.get_todays_lesson_for_user(
         user, timezone_offset, include_paused=True, language=language
     )
 
@@ -371,15 +374,14 @@ def delete_todays_lesson():
       used only when lesson_id is absent
     """
     user = User.find_by_id(flask.g.user_id)
-    generator = DailyLessonGenerator()
 
     lesson_id = flask.request.args.get("lesson_id", type=int)
     if lesson_id is not None:
-        result = generator.delete_lesson_for_user(user, lesson_id)
+        result = lesson_lifecycle.delete_lesson_for_user(user, lesson_id)
     else:
         # Get timezone offset from query parameter (default to 0 for UTC)
         timezone_offset = flask.request.args.get("timezone_offset", 0, type=int)
-        result = generator.delete_todays_lesson_for_user(user, timezone_offset)
+        result = lesson_lifecycle.delete_todays_lesson_for_user(user, timezone_offset)
 
     # Check if there's a specific status code to return
     status_code = result.pop("status_code", 200)
@@ -400,7 +402,6 @@ def get_past_daily_lessons():
     - timezone_offset (optional): Client's timezone offset in minutes from UTC
     """
     user = User.find_by_id(flask.g.user_id)
-    generator = DailyLessonGenerator()
 
     # Get pagination parameters
     try:
@@ -410,7 +411,7 @@ def get_past_daily_lessons():
     except ValueError:
         return json_result({"error": "Invalid parameters"}), 400
 
-    result = generator.get_past_daily_lessons_for_user(
+    result = lesson_queries.get_past_daily_lessons_for_user(
         user, limit, offset, timezone_offset
     )
 
@@ -479,7 +480,6 @@ def update_lesson_state(lesson_id):
     }
     """
     user = User.find_by_id(flask.g.user_id)
-    generator = DailyLessonGenerator()
 
     # Get JSON data from request
     try:
@@ -494,7 +494,7 @@ def update_lesson_state(lesson_id):
     except Exception:
         return json_result({"error": "Invalid JSON payload"}), 400
 
-    result = generator.update_lesson_state_for_user(user, lesson_id, state_data)
+    result = lesson_lifecycle.update_lesson_state_for_user(user, lesson_id, state_data)
 
     # Check if there's a specific status code to return
     status_code = result.pop("status_code", 200)
@@ -581,7 +581,7 @@ def audio_lesson_feedback(lesson_id):
     if not isinstance(aspect, str) or not isinstance(value, str):
         return json_result({"error": "Missing 'aspect' or 'value'"}), 400
 
-    result = DailyLessonGenerator().record_lesson_feedback(user, lesson_id, aspect, value)
+    result = lesson_feedback.record_lesson_feedback(user, lesson_id, aspect, value)
     status_code = result.pop("status_code", 200)
     return json_result(result), status_code
 

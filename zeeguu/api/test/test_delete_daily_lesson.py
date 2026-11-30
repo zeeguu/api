@@ -14,7 +14,7 @@ import pytest
 from zeeguu.api.endpoints.helpers import activity_sessions
 from zeeguu.api.test.fixtures import logged_in_client, LoggedInClient
 from zeeguu.api.utils.rate_limiter import get_limiter
-from zeeguu.core.audio_lessons import daily_lesson_generator
+from zeeguu.core.audio_lessons import lesson_lifecycle
 from zeeguu.core.model import User
 from zeeguu.core.model.audio_lesson_dialogue import AudioLessonDialogue
 from zeeguu.core.model.daily_audio_lesson import DailyAudioLesson
@@ -26,7 +26,7 @@ from zeeguu.core.model.user_listening_session import UserListeningSession
 @pytest.fixture(autouse=True)
 def _data_folder(tmp_path, monkeypatch):
     # Unset in tests; deletion removes the lesson's mp3 from under it.
-    monkeypatch.setattr(daily_lesson_generator, "ZEEGUU_DATA_FOLDER", str(tmp_path))
+    monkeypatch.setattr(lesson_lifecycle, "ZEEGUU_DATA_FOLDER", str(tmp_path))
 
 
 def _lesson_for(email, days_ago=0, dialogue=None):
