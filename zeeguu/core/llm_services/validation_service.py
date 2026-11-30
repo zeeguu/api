@@ -366,164 +366,182 @@ class UserWordValidationService:
         return cls._fix_bookmark(db_session, user_word, bookmark, verdict, bookmark.get_context())
 
     @classmethod
+    def _mark_unfixable_invalid(cls, db_session, old_meaning, user_word, validation_result, context):
+        from zeeguu.core.model import Meaning
+        from zeeguu.core.model.validation_log import ValidationLog
+
+        log("[VALIDATION] No correction provided, marking as invalid")
+        old_meaning.validated = Meaning.INVALID
+        user_word.unfit_reason = UnfitReason.VALIDATOR_INVALID
+        user_word.fit_for_study = False
+        db_session.add_all([old_meaning, user_word])
+
+        ValidationLog.log_invalid(
+            db_session,
+            meaning=old_meaning,
+            user_word_id=user_word.id,
+            reason=validation_result.reason,
+            context=context,
+            translation_service_id=_engine_of(user_word),
+        )
+        db_session.commit()
+
+    @classmethod
+    def _apply_validation_metadata(cls, db_session, meaning, validation_result):
+        from zeeguu.core.model import Meaning
+        from zeeguu.core.model.meaning import MeaningFrequency, PhraseType
+
+        meaning.validated = Meaning.VALID
+
+        if validation_result.frequency:
+            meaning.frequency = MeaningFrequency.from_string(validation_result.frequency)
+
+        if validation_result.phrase_type:
+            meaning.phrase_type = PhraseType.from_string(validation_result.phrase_type)
+
+        meaning.word_cefr_level = (
+            _word_cefr_level(validation_result.cefr_level) or meaning.word_cefr_level
+        )
+
+        if validation_result.explanation:
+            meaning.translation_explanation = validation_result.explanation
+
+        if validation_result.literal_meaning:
+            meaning.literal_meaning = validation_result.literal_meaning
+
+        meaning.take_case_from(
+            db_session, validation_result.dictionary_word, validation_result.dictionary_translation
+        )
+        db_session.add(meaning)
+
+    @classmethod
+    def _migrate_user_word_to_meaning(
+        cls, db_session, user_word, bookmark, old_meaning, new_meaning, validation_result, context
+    ):
+        from zeeguu.core.model import Meaning, UserWord
+        from zeeguu.core.model.translation_service import TranslationService
+        from zeeguu.core.model.validation_log import ValidationLog
+        from zeeguu.core.bookmark_operations.update_bookmark import (
+            transfer_learning_progress,
+            cleanup_old_user_word,
+        )
+
+        # Mark old meaning as invalid (only if it's a different meaning!).
+        # Also when the fix changed the word: on 2026-10-19 most of the 871
+        # meanings marked by such fixes were broken pairs themselves
+        # ('bruger den' → 'are using it', 'tenu' → 'tenuous'), and only
+        # about a third were a fine word inside a bigger expression ('ud'
+        # in 'ud af'), which then lose only their audio lessons.
+        old_meaning.validated = Meaning.INVALID
+        db_session.add(old_meaning)
+
+        ValidationLog.log_fixed(
+            db_session,
+            old_meaning=old_meaning,
+            new_meaning=new_meaning,
+            user_word_id=user_word.id,
+            reason=validation_result.reason,
+            context=context,
+            translation_service_id=_engine_of(user_word),
+        )
+
+        new_user_word = UserWord.find_or_create(
+            db_session,
+            user_word.user,
+            new_meaning,
+        )
+
+        old_user_word = user_word
+        transfer_learning_progress(db_session, old_user_word, new_user_word, bookmark)
+
+        # Update bookmark to point to new user_word
+        # Use ID to avoid circular dependency (Bookmark.user_word <-> UserWord.preferred_bookmark)
+        bookmark.user_word_id = new_user_word.id
+        bookmark.set_translation_service(db_session, TranslationService.VALIDATOR)
+        db_session.add(bookmark)
+        db_session.flush()  # Flush bookmark first
+
+        new_user_word.preferred_bookmark_id = bookmark.id
+        db_session.add(new_user_word)
+        db_session.flush()
+        # Judged with its sentence attached now: fit_for_study was worked
+        # out when the word was created, or long before if it existed.
+        # Expired so preferred_bookmark is reloaded from the id set above.
+        db_session.expire(new_user_word, ["preferred_bookmark"])
+        new_user_word.update_fit_for_study(db_session)
+
+        cleanup_old_user_word(db_session, old_user_word, bookmark)
+
+        # Not orphaned when other bookmarks hold it, e.g. generated
+        # examples placed for the wrong pair. Still fit, it was served
+        # again and "fixed" again at every exercise: 108 words, 389
+        # validator calls in Sep-Oct 2026, one word 35 times. Kept, since
+        # the learner's look-ups stay anchored in what they read, but
+        # excluded for good: REPLACED_BY_FIX is sticky. Its schedule
+        # went to new_user_word with transfer_learning_progress.
+        if old_user_word not in db_session.deleted:
+            old_user_word.set_unfit_for_study(db_session, UnfitReason.REPLACED_BY_FIX)
+
+        db_session.commit()
+        log(f"[VALIDATION] Fixed and moved to new UserWord {new_user_word.id}")
+        return new_user_word
+
+    @classmethod
     def _fix_bookmark(cls, db_session, user_word, bookmark, validation_result, context=None):
         """
         Fix bookmark with corrected word/translation.
 
         Returns the new user_word to use, or None if unfixable.
         """
-        from zeeguu.core.model import Meaning, UserWord
-        from zeeguu.core.model.meaning import MeaningFrequency, PhraseType
-        from zeeguu.core.model.translation_service import TranslationService
+        from zeeguu.core.model import Meaning
         from zeeguu.core.model.validation_log import ValidationLog
-        from zeeguu.core.bookmark_operations.update_bookmark import (
-            transfer_learning_progress,
-            cleanup_old_user_word
-        )
 
         old_meaning = user_word.meaning
-
-        # Determine what to fix
         new_word = validation_result.corrected_word or old_meaning.origin.content
         new_translation = validation_result.corrected_translation or old_meaning.translation.content
 
         # If no actual correction was provided, mark as invalid but don't fix
         if new_word == old_meaning.origin.content and new_translation == old_meaning.translation.content:
-            log(f"[VALIDATION] No correction provided, marking as invalid")
-            old_meaning.validated = Meaning.INVALID
-            user_word.unfit_reason = UnfitReason.VALIDATOR_INVALID
-            user_word.fit_for_study = False
-            db_session.add_all([old_meaning, user_word])
-
-            # Log the invalid result
-            ValidationLog.log_invalid(
-                db_session,
-                meaning=old_meaning,
-                user_word_id=user_word.id,
-                reason=validation_result.reason,
-                context=context,
-                translation_service_id=_engine_of(user_word),
+            cls._mark_unfixable_invalid(
+                db_session, old_meaning, user_word, validation_result, context
             )
-
-            db_session.commit()
             return None
 
         log(f"[VALIDATION] Fixing: '{old_meaning.origin.content}' -> '{old_meaning.translation.content}'")
         log(f"[VALIDATION] To: '{new_word}' -> '{new_translation}'")
 
-        # Create/find correct meaning
         new_meaning = Meaning.find_or_create(
             db_session,
             new_word,
             old_meaning.origin.language.code,
             new_translation,
-            old_meaning.translation.language.code
+            old_meaning.translation.language.code,
         )
-        new_meaning.validated = Meaning.VALID
+        cls._apply_validation_metadata(db_session, new_meaning, validation_result)
 
-        # Set frequency, phrase_type, and explanation from validation result
-        if validation_result.frequency:
-            new_meaning.frequency = MeaningFrequency.from_string(validation_result.frequency)
-
-        if validation_result.phrase_type:
-            new_meaning.phrase_type = PhraseType.from_string(validation_result.phrase_type)
-
-        new_meaning.word_cefr_level = (
-            _word_cefr_level(validation_result.cefr_level) or new_meaning.word_cefr_level
-        )
-
-        if validation_result.explanation:
-            new_meaning.translation_explanation = validation_result.explanation
-
-        if validation_result.literal_meaning:
-            new_meaning.literal_meaning = validation_result.literal_meaning
-
-        new_meaning.take_case_from(
-            db_session, validation_result.dictionary_word, validation_result.dictionary_translation
-        )
-        db_session.add(new_meaning)
-
-        # If meaning actually changed, update user's data
         if new_meaning.id != old_meaning.id:
-            # Mark old meaning as invalid (only if it's a different meaning!).
-            # Also when the fix changed the word: on 2026-10-19 most of the 871
-            # meanings marked by such fixes were broken pairs themselves
-            # ('bruger den' → 'are using it', 'tenu' → 'tenuous'), and only
-            # about a third were a fine word inside a bigger expression ('ud'
-            # in 'ud af'), which then lose only their audio lessons.
-            old_meaning.validated = Meaning.INVALID
-            db_session.add(old_meaning)
-
-            # Log the fix
-            ValidationLog.log_fixed(
+            return cls._migrate_user_word_to_meaning(
                 db_session,
-                old_meaning=old_meaning,
-                new_meaning=new_meaning,
-                user_word_id=user_word.id,
-                reason=validation_result.reason,
-                context=context,
-                translation_service_id=_engine_of(user_word),
+                user_word,
+                bookmark,
+                old_meaning,
+                new_meaning,
+                validation_result,
+                context,
             )
 
-            # Find or create UserWord for new meaning
-            new_user_word = UserWord.find_or_create(
-                db_session,
-                user_word.user,
-                new_meaning
-            )
-
-            # Transfer learning progress
-            old_user_word = user_word
-            transfer_learning_progress(db_session, old_user_word, new_user_word, bookmark)
-
-            # Update bookmark to point to new user_word
-            # Use ID to avoid circular dependency (Bookmark.user_word <-> UserWord.preferred_bookmark)
-            bookmark.user_word_id = new_user_word.id
-            bookmark.set_translation_service(db_session, TranslationService.VALIDATOR)
-            db_session.add(bookmark)
-            db_session.flush()  # Flush bookmark first
-
-            new_user_word.preferred_bookmark_id = bookmark.id
-            db_session.add(new_user_word)
-            db_session.flush()
-            # Judged with its sentence attached now: fit_for_study was worked
-            # out when the word was created, or long before if it existed.
-            # Expired so preferred_bookmark is reloaded from the id set above.
-            db_session.expire(new_user_word, ["preferred_bookmark"])
-            new_user_word.update_fit_for_study(db_session)
-
-            # Cleanup old user_word if orphaned
-            cleanup_old_user_word(db_session, old_user_word, bookmark)
-
-            # Not orphaned when other bookmarks hold it, e.g. generated
-            # examples placed for the wrong pair. Still fit, it was served
-            # again and "fixed" again at every exercise: 108 words, 389
-            # validator calls in Sep-Oct 2026, one word 35 times. Kept, since
-            # the learner's look-ups stay anchored in what they read, but
-            # excluded for good: REPLACED_BY_FIX is sticky. Its schedule
-            # went to new_user_word with transfer_learning_progress.
-            if old_user_word not in db_session.deleted:
-                old_user_word.set_unfit_for_study(db_session, UnfitReason.REPLACED_BY_FIX)
-
-            db_session.commit()
-            log(f"[VALIDATION] Fixed and moved to new UserWord {new_user_word.id}")
-            return new_user_word
-        else:
-            # Same meaning after case-insensitive lookup - LLM suggested case change
-            # that resolved to same semantic meaning. Mark as valid (already done above).
-            log(f"[VALIDATION] LLM suggested case change that resolved to same meaning - marking as valid")
-
-            # Log as valid (not fixed, since meaning didn't actually change)
-            ValidationLog.log_valid(
-                db_session,
-                meaning=new_meaning,
-                user_word_id=user_word.id,
-                context=context,
-                translation_service_id=_engine_of(user_word),
-            )
-
-            db_session.commit()
-            return user_word
+        # Same meaning after case-insensitive lookup - LLM suggested case change
+        # that resolved to same semantic meaning. Mark as valid (already done above).
+        log("[VALIDATION] LLM suggested case change that resolved to same meaning - marking as valid")
+        ValidationLog.log_valid(
+            db_session,
+            meaning=new_meaning,
+            user_word_id=user_word.id,
+            context=context,
+            translation_service_id=_engine_of(user_word),
+        )
+        db_session.commit()
+        return user_word
 
 
 def _word_cefr_level(value):
