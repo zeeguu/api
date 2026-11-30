@@ -151,3 +151,12 @@ def test_a_script_without_its_markers_is_rewritten_before_it_is_checked():
     assert result.marked == marked(2)
     assert "only 0 lines end with [answer]" in prompts[1]
     assert len(run.judged_scripts) == 1
+
+
+def test_a_script_twice_without_its_markers_reaches_the_caller_as_itself():
+    # The daily lesson leaves the word out, where any other error fails it
+    from zeeguu.core.audio_lessons.lesson_script.expand import MarkupError
+
+    with pytest.raises(MarkupError):
+        run([], scripts=lambda n: marked(n, answers=0))
+    assert run.judged_scripts == []

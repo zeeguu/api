@@ -9,6 +9,7 @@ import zeeguu.core
 from zeeguu.core.audio_lessons import daily_lesson_generator
 from zeeguu.core.audio_lessons.daily_lesson_generator import DailyLessonGenerator
 from zeeguu.core.audio_lessons.script_generator import LessonNotCorrect, NotAScript, MEANING_LESSON_PROMPT_VERSION
+from zeeguu.core.audio_lessons.lesson_script.expand import MarkupError
 from zeeguu.core.llm_services.translation_validator import ValidationResult
 from zeeguu.core.model.audio_lesson_refusal import AudioLessonRefusal
 from zeeguu.core.model.meaning import Meaning
@@ -60,7 +61,7 @@ class LessonCheckMarksPairTest(ModelTestMixIn, TestCase):
 
         generator = DailyLessonGenerator.__new__(DailyLessonGenerator)
         with patch.object(daily_lesson_generator, "generate_lesson_script", refuse):
-            with self.assertRaises((LessonNotCorrect, NotAScript)):
+            with self.assertRaises((LessonNotCorrect, NotAScript, MarkupError)):
                 generator.generate_audio_lesson_meaning(
                     self.user_word, "da", "en", "A1", voice_variety=None
                 )
@@ -149,6 +150,11 @@ class LessonCheckMarksPairTest(ModelTestMixIn, TestCase):
         refusal = self._refusal()
         self.assertEqual(refusal.reason, AudioLessonRefusal.NOT_A_SCRIPT)
         self.assertIn("amenaza", refusal.detail)
+
+    def test_a_script_without_its_markers_is_not_a_refusal(self):
+        # A format slip, not a verdict on the word: tried again another day
+        self._generate_refused_with([], raising=MarkupError("only 0 lines end with [answer]"))
+        self.assertIsNone(self._refusal())
 
     def test_a_wrong_pair_is_remembered_too(self):
         # Its fix does not always stop the meaning being picked (a fix that

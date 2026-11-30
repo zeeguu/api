@@ -392,6 +392,7 @@ def generate_lesson_script(
         ABOUT_THE_DATA,
         LessonToCheck,
     )
+    from zeeguu.core.audio_lessons.lesson_script.expand import MarkupError
 
     origin_lang_name = Language.LANGUAGE_NAMES.get(origin_language, origin_language)
     translation_lang_name = Language.LANGUAGE_NAMES.get(translation_language, translation_language)
@@ -418,6 +419,9 @@ def generate_lesson_script(
             )
         except NotAScript:
             # Kept as itself: the caller records it and leaves the word out
+            raise
+        except MarkupError:
+            # Kept as itself: the caller leaves the word out of this lesson
             raise
         except Exception as e:
             log(f"Failed to generate script for {origin_word}: {e}")
@@ -475,11 +479,11 @@ def _meaning_script(prompt, origin_word, origin_language, translation_language, 
             target_language=origin_language,
             source_language=translation_language,
             context=f"meaning lesson '{origin_word}'",
-            # DeepSeek first, as for dialogues above A0: on 20 prod meanings
-            # written twice with v7 it wrote 34/40 lessons, Sonnet 5.5 35/40;
-            # neither left a teacher-language word in the end (zeeguu-experiments
-            # audio-lessons/2026-11-28-word-lesson-markers)
-            deepseek_first=True,
+            # DeepSeek first from v7, as for dialogues above A0: on 20 prod
+            # meanings written twice with v7 it wrote 34/40 lessons, Sonnet 5.5
+            # 35/40 (zeeguu-experiments audio-lessons/2026-11-28-word-lesson-markers).
+            # Earlier prompts keep Anthropic first, which is what they were run with.
+            deepseek_first=marked_prompt,
         )
         if not marked_prompt:
             return script, model_name, None
