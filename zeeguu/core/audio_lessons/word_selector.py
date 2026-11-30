@@ -150,6 +150,8 @@ def _unscheduled_words_if_room(
             )
         return []
 
+    from zeeguu.core.vocabulary_estimation import apply_reading_gate
+
     query = (
         _user_words_in_language_query(user, language, teachable)
         .filter(UserWord.learned_time == None)
@@ -157,6 +159,7 @@ def _unscheduled_words_if_room(
         .outerjoin(BasicSRSchedule, BasicSRSchedule.user_word_id == UserWord.id)
         .filter(BasicSRSchedule.id == None)
     )
+    query = apply_reading_gate(query, user)
     query = _exclude_already_used(query, existing_words, recent_meaning_ids)
     # Negative desc for ascending order with NULLs last (lower rank = more common)
     words = query.order_by(-Phrase.rank.desc()).limit(min(room_available, limit)).all()

@@ -45,6 +45,11 @@ class UserWord(db.Model):
     direction = db.Column(db.Enum(*Direction.ALL))
     direction_source = db.Column(db.Enum(*DirectionSource.ALL))
 
+    # Reading evidence (ADR 032): log-odds that the learner already knows the
+    # word, from the articles and previews they read without a look-up; NULL =
+    # none. Written nightly by tools/update_reading_evidence.py.
+    reading_log_odds = db.Column(db.Float)
+
     # Done studying it: set at the top level for this word and learner (see
     # FourLevelsPerWord.top_level). What every "learned" query filters on.
     learned_time = db.Column(db.DateTime)
