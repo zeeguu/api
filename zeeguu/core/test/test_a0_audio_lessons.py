@@ -455,7 +455,7 @@ def test_each_of_the_two_calls_records_its_own_model(monkeypatch):
         "da", "en", "at a café", "situation", cefr_level="A0", heard=[], learner_character="man"
     )
     assert generated.model_name == "claude-sonnet-5-5"
-    assert generated.prompt_version == "a0_dialogue_lesson-v5"
+    assert generated.prompt_version == "a0_dialogue_lesson-v6"
     assert generated.dialogue.model_name == "deepseek-chat"
     assert generated.dialogue.script.startswith("Woman: Hej!")
 
@@ -551,8 +551,8 @@ def test_an_a0_script_in_a_sibling_language_is_caught():
 def test_an_a0_rewrite_asks_for_the_role_labels_not_man_and_woman():
     from zeeguu.core.audio_lessons.script_generator import _correction_note, _labels_note
 
-    note = _labels_note(["Mette"], ("Learner", "Other"), chevrons=True)
+    note = _labels_note(["Mette"], ("Learner", "Other"), l2_tags=True)
     assert "Learner: or Other:" in note and "Man:" not in note and "TeacherL2" not in note
-    note = _correction_note([], "Danish", "English", ("Learner", "Other"), chevrons=True)
-    assert "The Learner and Other lines MUST be in Danish" in note and "«chevrons»" in note
+    note = _correction_note([], "Danish", "English", ("Learner", "Other"), l2_tags=True)
+    assert "The Learner and Other lines MUST be in Danish" in note and "<l2> tags" in note
     assert "Man: or Woman:" in _labels_note(["Mette"])

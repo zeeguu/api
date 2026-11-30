@@ -14,7 +14,7 @@ from zeeguu.core.audio_lessons.script_language_validator import (
 from zeeguu.core.audio_lessons.script_parser import join_continuation_lines, parse_script, unknown_speaker_labels
 from zeeguu.core.audio_lessons.lesson_script.challenges import challenges
 from zeeguu.core.audio_lessons.lesson_script.markers import VOICE_LINE
-from zeeguu.core.audio_lessons.lesson_script.spoken_line import without_teacher_chevron_spans
+from zeeguu.core.audio_lessons.lesson_script.spoken_line import without_teacher_l2_spans
 from zeeguu.core.audio_lessons.lesson_script.roles import roles_to_voices, voices_to_roles
 from zeeguu.core.audio_lessons.lesson_script.voices import other_voice
 from zeeguu.core.audio_lessons.words_heard import history_table
@@ -80,7 +80,7 @@ def get_prompt_template(file_name) -> str:
         return f.read()
 
 
-def language_contract(target_lang_name: str, source_lang_name: str, voices=("Man", "Woman"), chevrons=False,
+def language_contract(target_lang_name: str, source_lang_name: str, voices=("Man", "Woman"), l2_tags=False,
                       teacher_l2=True) -> str:
     """
     The two-language rule, as a system prompt.
@@ -97,8 +97,8 @@ def language_contract(target_lang_name: str, source_lang_name: str, voices=("Man
     """
     learned_labels = f"'{voices[0]}:', '{voices[1]}:'" + (" and 'TeacherL2:'" if teacher_l2 else "")
     teacher_rule = f"Lines labeled 'Teacher:' are ALWAYS written in {source_lang_name}"
-    if chevrons:
-        teacher_rule += f", except words in «chevrons», which are {target_lang_name}"
+    if l2_tags:
+        teacher_rule += f", except words in <l2> tags, which are {target_lang_name}"
     return (
         f"You write audio lesson scripts for language learners. The learner speaks "
         f"{source_lang_name} natively and is studying {target_lang_name}.\n"
@@ -136,11 +136,11 @@ def _is_a_script(script: str) -> bool:
     )
 
 
-def _labels_note(labels, voice_labels=("Man", "Woman"), chevrons=False, teacher_l2=True) -> str:
+def _labels_note(labels, voice_labels=("Man", "Woman"), l2_tags=False, teacher_l2=True) -> str:
     """The rewrite note for lines under labels no voice says, in the labels
     the prompt asked for (an A0 script: Learner and Other)."""
     a, b = voice_labels
-    allowed = f"Teacher:, TeacherL2:, {a}: and {b}:" if teacher_l2 and not chevrons else f"Teacher:, {a}: and {b}:"
+    allowed = f"Teacher:, TeacherL2:, {a}: and {b}:" if teacher_l2 and not l2_tags else f"Teacher:, {a}: and {b}:"
     return (
         "\n\nYour previous attempt labeled lines with "
         + ", ".join(f"'{label}:'" for label in labels)
@@ -151,14 +151,14 @@ def _labels_note(labels, voice_labels=("Man", "Woman"), chevrons=False, teacher_
 
 
 def _correction_note(mismatches, target_lang_name, source_lang_name,
-                     voice_labels=("Man", "Woman"), chevrons=False, teacher_l2=True) -> str:
+                     voice_labels=("Man", "Woman"), l2_tags=False, teacher_l2=True) -> str:
     """The rewrite note for lines in the wrong language, in the labels the
     prompt asked for."""
     a, b = voice_labels
-    learned = f"The {a}, {b} and TeacherL2 lines" if teacher_l2 and not chevrons else f"The {a} and {b} lines"
+    learned = f"The {a}, {b} and TeacherL2 lines" if teacher_l2 and not l2_tags else f"The {a} and {b} lines"
     teacher = (
-        f"The Teacher lines MUST be in {source_lang_name}, except words in «chevrons»."
-        if chevrons
+        f"The Teacher lines MUST be in {source_lang_name}, except words in <l2> tags."
+        if l2_tags
         else f"The Teacher lines MUST be in {source_lang_name}."
     )
     return (
@@ -179,7 +179,7 @@ def generate_script_in_languages(
     deepseek_first: bool = False,
     voice_labels=("Man", "Woman"),
     relabel=None,
-    chevrons=False,
+    l2_tags=False,
     teacher_l2=True,
 ) -> tuple:
     """
@@ -203,7 +203,7 @@ def generate_script_in_languages(
         kwargs["deepseek_first"] = True
     target_lang_name = Language.LANGUAGE_NAMES.get(target_language, target_language)
     source_lang_name = Language.LANGUAGE_NAMES.get(source_language, source_language)
-    kwargs["system"] = language_contract(target_lang_name, source_lang_name, voice_labels, chevrons, teacher_l2)
+    kwargs["system"] = language_contract(target_lang_name, source_lang_name, voice_labels, l2_tags, teacher_l2)
 
     attempt_prompt = prompt
     mismatches = []
@@ -230,14 +230,14 @@ def generate_script_in_languages(
                 f"{context} (attempt {attempt}/{LANGUAGE_ATTEMPTS}): lines labeled "
                 f"{labels}, which no voice says"
             )
-            attempt_prompt = prompt + _labels_note(labels, voice_labels, chevrons, teacher_l2)
+            attempt_prompt = prompt + _labels_note(labels, voice_labels, l2_tags, teacher_l2)
             continue
 
         mismatches = find_language_mismatches(
-            # A learned-language word inside a Teacher line of an A0 script
-            # («kaffe») is not the Teacher's language: the check must not read
-            # it. Only here: elsewhere «» are ordinary quotation marks.
-            without_teacher_chevron_spans(script) if chevrons else script,
+            # A learned-language word inside a Teacher line
+            # (<l2>kaffe</l2>) is not the Teacher's language: the check must
+            # not read it
+            without_teacher_l2_spans(script),
             target_language, source_language, short_lines=short_lines,
         )
         if not mismatches:
@@ -245,7 +245,7 @@ def generate_script_in_languages(
 
         log_mismatches(f"{context} (attempt {attempt}/{LANGUAGE_ATTEMPTS})", mismatches)
         attempt_prompt = prompt + _correction_note(
-            mismatches, target_lang_name, source_lang_name, voice_labels, chevrons, teacher_l2
+            mismatches, target_lang_name, source_lang_name, voice_labels, l2_tags, teacher_l2
         )
 
     if labels:
@@ -667,7 +667,7 @@ def expanded_shared(script, min_answers, tuning=None):
             f"only {answers} lines end with [answer]: the answer line of every "
             "challenge ends with [answer]"
         )
-    return script, expand(script, shared_lesson_values(tuning), chevrons=False)
+    return script, expand(script, shared_lesson_values(tuning))
 
 
 def _markup_note(error) -> str:
@@ -710,7 +710,7 @@ def _write_dialogue_lesson(prompt, a0, *, origin_language, translation_language,
                 dict(
                     voice_labels=("Learner", "Other"),
                     relabel=lambda raw: roles_to_voices(raw, a0["learner"]),
-                    chevrons=True,
+                    l2_tags=True,
                 )
                 if a0
                 # A marked dialogue prompt above A0 has no TeacherL2: lines (v3)
@@ -761,7 +761,10 @@ def _write_dialogue_lesson(prompt, a0, *, origin_language, translation_language,
         return title, full, model_name, script, reviewed
 
 
-A0_LESSON_PROMPT = "a0_dialogue_lesson--pimsleur_style_situation-v5.txt"
+# v6 quotes learned-language words in Teacher lines as <l2>kaffe</l2>, not
+# «kaffe»: « » are quotation marks in French, Russian, Danish..., so the same
+# marker could not serve the word lessons above A0 (lesson_script.spoken_line).
+A0_LESSON_PROMPT = "a0_dialogue_lesson--pimsleur_style_situation-v6.txt"
 
 # v3 writes [answer] markers instead of pauses: code gives each challenge the
 # time its answer needs (lesson_script.time_to_answer), where v2's fixed

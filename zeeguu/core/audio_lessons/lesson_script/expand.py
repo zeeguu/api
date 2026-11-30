@@ -10,7 +10,7 @@ from dataclasses import replace
 from zeeguu.core.audio_lessons.lesson_script.markers import (
     DIALOGUE_MARKER, LINE_MARKER, REVIEW_MARKER, REVIEW_SLOT, VOICE_LINE,
 )
-from zeeguu.core.audio_lessons.lesson_script.spoken_line import CHEVRON_SPAN, SpokenLine, spoken_lines, without_chevrons
+from zeeguu.core.audio_lessons.lesson_script.spoken_line import L2_SPAN, SpokenLine, spoken_lines, without_l2_tags
 from zeeguu.core.audio_lessons.lesson_script.time_to_answer import time_to_answer
 from zeeguu.core.audio_lessons.lesson_script.voices import TEACHER, TEACHERS
 from zeeguu.core.audio_lessons.words_heard import words_of
@@ -27,13 +27,13 @@ class MarkupError(ValueError):
     """The script uses a marker wrongly; the message says how, for a rewrite."""
 
 
-def expand(script, values, dialogue=None, learner=None, known_words=None, chevrons=True):
+def expand(script, values, dialogue=None, learner=None, known_words=None):
     """The expanded script as text (expand_lines, written out)."""
-    lines = expand_lines(script, values, dialogue, learner, known_words, chevrons)
+    lines = expand_lines(script, values, dialogue, learner, known_words)
     return "\n".join(str(line) for line in lines).strip() + "\n"
 
 
-def expand_lines(script, values, dialogue=None, learner=None, known_words=None, chevrons=True):
+def expand_lines(script, values, dialogue=None, learner=None, known_words=None):
     """
     The full script from a marked one, its lines already labeled with voices,
     as SpokenLines (and blank lines as ""). [review] stays as REVIEW_SLOT,
@@ -42,19 +42,18 @@ def expand_lines(script, values, dialogue=None, learner=None, known_words=None, 
     values: lesson_tuning.prompt_values; dialogue: this lesson's dialogue as
     [(voice, text)]; learner: the learner's voice, "man" or "woman";
     known_words: the learned-language words the learner heard before, which
-    the Teacher may quote in «chevrons» (None: not checked).
+    the Teacher may quote in <l2> tags (None: not checked).
 
     Lessons above A0 are shared between learners and written without a given
     dialogue or a learner's role: dialogue None (the script writes its
     dialogue out, and [dialogue] is refused), learner None (an answer's prompt
-    is the line before it in another voice), chevrons False (« » are plain
-    quotation marks, as French and Danish write them, and stay in the text).
+    is the line before it in another voice).
     Raises MarkupError on a script it cannot expand.
     """
     out = []
     problems = []
     if known_words is not None:
-        problems += foreign_chevron_spans(script, dialogue, known_words)
+        problems += foreign_l2_spans(script, dialogue, known_words)
     for raw in script.split("\n"):
         line = raw.strip()
         if not line:
@@ -116,12 +115,12 @@ def expand_lines(script, values, dialogue=None, learner=None, known_words=None, 
         if kind and voice == TEACHER:
             # [drill], [answer] and [understand] are what the learner says or
             # hears in the learned language; a Teacher line with one would be
-            # said by the Teacher's voice, its «chevrons» unsplit.
+            # said by the Teacher's voice, its <l2> spans unsplit.
             problems.append(f"{line!r}: [{kind}] on a Teacher line")
             continue
         text = re.sub(r"\s*\[slow\]", "", text, flags=re.IGNORECASE)
-        if voice != TEACHER and chevrons:
-            text = without_chevrons(text)
+        if voice != TEACHER:
+            text = without_l2_tags(text)
 
         if kind == "drill":
             out.append(SpokenLine(voice, text, values["repeat_pause"], slow=True))
@@ -138,10 +137,8 @@ def expand_lines(script, values, dialogue=None, learner=None, known_words=None, 
         elif kind == "understand":
             out.append(SpokenLine(voice, text, 1, slow=True))
             out.append(SpokenLine(voice, text, 1))
-        elif chevrons:
-            out += spoken_lines(voice, text, 1)
         else:
-            out.append(SpokenLine(voice, text, 1))
+            out += spoken_lines(voice, text, 1)
 
     if problems:
         raise MarkupError("; ".join(problems))
@@ -149,13 +146,13 @@ def expand_lines(script, values, dialogue=None, learner=None, known_words=None, 
 
 
 
-def foreign_chevron_spans(script, dialogue, known_words):
+def foreign_l2_spans(script, dialogue, known_words):
     """
-    Problems with the «…» spans of the Teacher's lines: each word in one must
+    Problems with the <l2> spans of the Teacher's lines: each word in one must
     be a learned-language word of this lesson (its learner's and other
     person's lines, its dialogue) or one the learner heard before. Catches a
-    word of the Teacher's own language in chevrons ("the word for «very»")
-    and a transliteration («blagodarya» for благодаря), which the
+    word of the Teacher's own language in tags ("the word for <l2>very</l2>")
+    and a transliteration (<l2>blagodarya</l2> for благодаря), which the
     learned-language voice would say wrongly; their language is not checked
     anywhere else, since the check leaves the spans out.
     """
@@ -172,11 +169,11 @@ def foreign_chevron_spans(script, dialogue, known_words):
     for raw in script.split("\n"):
         if not raw.strip().startswith("Teacher:"):
             continue
-        for span in CHEVRON_SPAN.finditer(raw):
+        for span in L2_SPAN.finditer(raw):
             unknown = [w for w in words_of(span.group(1)) if w not in allowed]
             if unknown:
                 problems.append(
-                    f"«{span.group(1)}»: chevrons hold only learned-language words of this lesson "
+                    f"<l2>{span.group(1)}</l2>: <l2> tags hold only learned-language words of this lesson "
                     f"or earlier ones, as they are written ({', '.join(unknown)} is not one)"
                 )
     return problems

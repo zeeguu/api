@@ -138,8 +138,8 @@ def test_a_marker_meaning_no_marker_is_a_plain_line(marker):
 
 # Learned-language words inside a Teacher sentence
 
-def test_a_chevron_span_is_said_by_the_teachers_learned_language_voice():
-    assert spoken_lines("teacher", "The word for coffee is «kaffe». Say it.", 1) == [
+def test_an_l2_span_is_said_by_the_teachers_learned_language_voice():
+    assert spoken_lines("teacher", "The word for coffee is <l2>kaffe</l2>. Say it.", 1) == [
         SpokenLine("teacher", "The word for coffee is", 0, joined=True),
         SpokenLine("teacherl2", "kaffe.", 0, joined=True),  # its punctuation comes with it
         SpokenLine("teacher", "Say it.", 1),
@@ -152,14 +152,14 @@ def test_a_spoken_line_is_written_out_as_a_script_line():
     assert str(SpokenLine("man", "Hej.", 0.5)) == "Man: Hej. [0.5 seconds]"
 
 
-def test_a_teacher_line_ending_in_a_chevron_span_ends_with_the_pause():
-    assert _expand("Teacher: Listen: «Hvad skal det være?»") == (
+def test_a_teacher_line_ending_in_an_l2_span_ends_with_the_pause():
+    assert _expand("Teacher: Listen: <l2>Hvad skal det være?</l2>") == (
         "Teacher: Listen: [0 seconds]\nTeacherL2: Hvad skal det være? [1 seconds]\n"
     )
 
 
-def test_chevrons_in_a_learned_language_line_are_just_dropped():
-    assert _expand("Learner: «Tak». [answer]").splitlines()[0] == "Woman: Tak. [3 seconds]"
+def test_l2_tags_in_a_learned_language_line_are_just_dropped():
+    assert _expand("Learner: <l2>Tak</l2>. [answer]").splitlines()[0] == "Woman: Tak. [3 seconds]"
 
 
 # Time to answer
@@ -353,10 +353,10 @@ def test_a_marker_before_a_pause_the_model_wrote_is_still_read():
     assert _expand("Learner: Kaffe. [drill] [2 seconds]").splitlines()[0] == "Woman: Kaffe. [slow] [3 seconds]"
 
 
-def test_the_review_goes_before_a_closing_sentence_with_chevrons_not_into_it():
+def test_the_review_goes_before_a_closing_sentence_with_l2_tags_not_into_it():
     expanded = _expand(
         "Teacher: Hi.\n[dialogue]\nLearner: Kaffe. [drill]\n\n"
-        "Teacher: Listen to the conversation at the «kaffebar» again.\n[dialogue]"
+        "Teacher: Listen to the conversation at the <l2>kaffebar</l2> again.\n[dialogue]"
     )
     lines = with_review(expanded, review_lines([ORDER_COFFEE], VALUES)).splitlines()
     opening = lines.index("Teacher: Listen to the conversation at the [0 seconds]")
@@ -364,8 +364,8 @@ def test_the_review_goes_before_a_closing_sentence_with_chevrons_not_into_it():
     assert lines.index(str(challenge_lines(ORDER_COFFEE, VALUES)[1])) < opening
 
 
-def test_a_sentence_with_chevrons_counts_as_one_line():
-    script = roles_to_voices("Teacher: The word for coffee is «kaffe». Say it.\nTeacher: Good.", LEARNER)
+def test_a_sentence_with_l2_tags_counts_as_one_line():
+    script = roles_to_voices("Teacher: The word for coffee is <l2>kaffe</l2>. Say it.\nTeacher: Good.", LEARNER)
     lines = expand_lines(script, VALUES, DIALOGUE, LEARNER)
     assert len(lines) == 4 and said_line_count(lines) == 2
 
@@ -397,11 +397,11 @@ def test_the_review_goes_before_listen_again_also_with_a_blank_line_before_the_d
 
 def test_a_marker_on_a_teacher_line_is_refused():
     with pytest.raises(MarkupError, match="on a Teacher line"):
-        _expand("Teacher: Say «tak». [drill]")
+        _expand("Teacher: Say <l2>tak</l2>. [drill]")
 
 
-def test_a_challenge_answer_has_no_chevrons():
-    marked = roles_to_voices("Teacher: How do you order a coffee?\nLearner: «En kaffe», tak. [answer]", LEARNER)
+def test_a_challenge_answer_has_no_l2_tags():
+    marked = roles_to_voices("Teacher: How do you order a coffee?\nLearner: <l2>En kaffe</l2>, tak. [answer]", LEARNER)
     assert challenges(marked, LEARNER)[0].answer == Utterance("woman", "En kaffe, tak.")
 
 
@@ -412,21 +412,21 @@ def test_an_answer_right_after_the_dialogue_makes_no_challenge():
     assert challenges(marked, LEARNER) == []
 
 
-def test_the_language_check_reads_teacher_lines_without_their_chevron_spans():
-    from zeeguu.core.audio_lessons.lesson_script.spoken_line import without_teacher_chevron_spans
+def test_the_language_check_reads_teacher_lines_without_their_l2_spans():
+    from zeeguu.core.audio_lessons.lesson_script.spoken_line import without_teacher_l2_spans
 
-    script = "Teacher: The word for coffee is «kaffe». Say it.\nWoman: «Kaffe»."
-    assert without_teacher_chevron_spans(script) == "Teacher: The word for coffee is Say it.\nWoman: «Kaffe»."
+    script = "Teacher: The word for coffee is <l2>kaffe</l2>. Say it.\nWoman: <l2>Kaffe</l2>."
+    assert without_teacher_l2_spans(script) == "Teacher: The word for coffee is Say it.\nWoman: <l2>Kaffe</l2>."
 
 
 def test_the_shared_parser_keeps_guillemets_in_teacher_lines():
-    """Outside A0 «» are quotation marks (French, Russian...): the word in them is said."""
+    """«» are quotation marks (French, Russian...): the word in them is said."""
     from zeeguu.core.audio_lessons.script_parser import parse_script
 
     assert "«Bahnhof»" in parse_script("Teacher: Le mot «Bahnhof» veut dire gare.")[0][1]
 
 
-# Prompt v5: [review], chevrons checked, the scene set first
+# Prompt v5: [review], <l2> spans checked, the scene set first
 
 V5 = (
     "Teacher: You are at the café.\n[dialogue]\nLearner: Kaffe. [drill]\n\n"
@@ -448,19 +448,19 @@ def test_with_nothing_to_review_the_introduction_goes_too():
     assert "Teacher: Listen again. [1 seconds]" in text
 
 
-def test_a_chevron_span_must_be_a_learned_language_word_of_this_lesson_or_an_earlier_one():
+def test_an_l2_span_must_be_a_learned_language_word_of_this_lesson_or_an_earlier_one():
     script = roles_to_voices(
-        "Teacher: Hi.\n[dialogue]\nTeacher: You know «tak». The word for «very» is «mange».\nLearner: Mange tak. [drill]",
+        "Teacher: Hi.\n[dialogue]\nTeacher: You know <l2>tak</l2>. The word for <l2>very</l2> is <l2>mange</l2>.\nLearner: Mange tak. [drill]",
         LEARNER,
     )
     with pytest.raises(MarkupError, match="very is not one"):
         expand_lines(script, VALUES, DIALOGUE, LEARNER, known_words={"tak"})
-    ok = script.replace("«very»", "very")
+    ok = script.replace("<l2>very</l2>", "very")
     assert expand_lines(ok, VALUES, DIALOGUE, LEARNER, known_words={"tak"})
 
 
-def test_a_transliteration_in_chevrons_is_refused():
-    script = roles_to_voices("Teacher: Hi.\n[dialogue]\nTeacher: You know «blagodarya».\nLearner: Благодаря. [drill]", LEARNER)
+def test_a_transliteration_in_l2_tags_is_refused():
+    script = roles_to_voices("Teacher: Hi.\n[dialogue]\nTeacher: You know <l2>blagodarya</l2>.\nLearner: Благодаря. [drill]", LEARNER)
     with pytest.raises(MarkupError, match="blagodarya"):
         expand_lines(script, VALUES, (("man", "Благодаря."),), LEARNER, known_words=set())
 
@@ -472,8 +472,8 @@ def test_the_dialogue_is_not_played_before_the_teacher_sets_the_scene():
 
 # From the review of #988
 
-def test_chevron_words_are_split_as_the_history_splits_them():
-    script = roles_to_voices("Teacher: Hi.\n[dialogue]\nTeacher: You know «c'est».\nLearner: Oui. [drill]", LEARNER)
+def test_l2_words_are_split_as_the_history_splits_them():
+    script = roles_to_voices("Teacher: Hi.\n[dialogue]\nTeacher: You know <l2>c'est</l2>.\nLearner: Oui. [drill]", LEARNER)
     assert expand_lines(script, VALUES, (("man", "Oui."),), LEARNER, known_words={"c'est"})
 
 
@@ -487,8 +487,8 @@ def test_review_written_twice_is_refused():
         _expand(V5.replace("[review]", "[review]\n[review]"))
 
 
-def test_a_teacher_line_all_in_chevrons_sets_the_scene():
-    assert _expand("Teacher: «Hej!»\n[dialogue]\nLearner: Kaffe. [drill]")
+def test_a_teacher_line_all_in_l2_tags_sets_the_scene():
+    assert _expand("Teacher: <l2>Hej!</l2>\n[dialogue]\nLearner: Kaffe. [drill]")
 
 
 # Lessons above A0: shared between learners, written without a given
@@ -527,12 +527,20 @@ def test_above_a0_a_dialogue_marker_is_refused():
         expand("Teacher: At the café.\n[dialogue]", VALUES)
 
 
-def test_without_chevrons_guillemets_are_plain_quotation_marks():
+def test_guillemets_are_plain_quotation_marks():
     script = "Teacher: Dites «merci» au serveur.\nWoman: «Merci», dit-elle. [answer]"
-    assert expand(script, VALUES, chevrons=False).splitlines() == [
+    assert expand(script, VALUES).splitlines() == [
         "Teacher: Dites «merci» au serveur. [4 seconds]",  # "dit-elle" is one word
         "Woman: «Merci», dit-elle. [3 seconds]",
         "Woman: «Merci», dit-elle. [3 seconds]",
+    ]
+
+
+def test_a_french_teachers_quotation_marks_and_l2_span_in_one_line():
+    # Why a tag and not «chevrons»: here « » quote French, <l2> marks Danish
+    assert spoken_lines("teacher", "Le mot «café» se dit <l2>kaffe</l2>.", 1) == [
+        SpokenLine("teacher", "Le mot «café» se dit", 0, joined=True),
+        SpokenLine("teacherl2", "kaffe.", 1),
     ]
 
 
