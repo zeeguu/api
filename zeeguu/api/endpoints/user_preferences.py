@@ -134,10 +134,10 @@ def save_user_preferences():
     # only hold the latest value.
     before = UserPreference.stored_values(user, LOGGED_PREFERENCES)
 
-    _apply_validated_preferences(user, validated)
+    derived = _apply_validated_preferences(user, validated)
     _apply_passthrough_preferences(user, data)
 
-    _log_preference_changes(user, before)
+    _log_preference_changes(user, before, skip=derived)
 
     db_session.add(user)
     db_session.commit()
@@ -228,7 +228,7 @@ def _apply_validated_preferences(user, validated):
         if key in validated:
             _save_preference(user, key, validated[key])
 
-    _keep_practice_grid_and_families_in_step(user, validated)
+    derived = _keep_practice_grid_and_families_in_step(user, validated)
 
     dedup_keys = (
         _BOOL_PREFERENCES
@@ -239,22 +239,29 @@ def _apply_validated_preferences(user, validated):
         if key in validated:
             UserPreference.set_dropping_duplicates(db_session, user, key, validated[key])
 
+    return derived
+
 
 def _keep_practice_grid_and_families_in_step(user, validated):
     """A grid also saves its translation into the families, for app builds
     that only read those (core/exercises/practice_grid.py). Families saved
     without a grid come from such a build: the grid goes, and is read from
-    the families until a client that knows it saves one again."""
+    the families until a client that knows it saves one again.
+
+    Returns the keys written as a translation, which are not logged as the
+    learner's changes."""
     grid = PracticeGrid.parse(validated.get(UserPreference.PRACTICE_GRID))
     if grid is not None:
         families, self_grade = grid.to_families()
         validated[UserPreference.EXERCISE_FAMILIES] = families
         validated[UserPreference.FLASHCARD_SELF_GRADE] = "true" if self_grade else "false"
-    elif (
+        return (UserPreference.EXERCISE_FAMILIES, UserPreference.FLASHCARD_SELF_GRADE)
+    if (
         UserPreference.EXERCISE_FAMILIES in validated
         or UserPreference.FLASHCARD_SELF_GRADE in validated
     ):
         UserPreference.drop_practice_grid(db_session, user)
+    return ()
 
 
 def _apply_passthrough_preferences(user, data):
@@ -275,10 +282,11 @@ def _apply_passthrough_preferences(user, data):
             _save_preference(user, key, value)
 
 
-def _log_preference_changes(user, before):
+def _log_preference_changes(user, before, skip=()):
+    """skip: keys the server wrote on the learner's behalf, not their choice."""
     after = UserPreference.stored_values(user, LOGGED_PREFERENCES)
     for key in LOGGED_PREFERENCES:
-        if after[key] != before[key]:
+        if key not in skip and after[key] != before[key]:
             UserActivityData.log_server_event(
                 db_session,
                 user,

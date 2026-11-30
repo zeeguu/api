@@ -138,3 +138,16 @@ def test_production_follows_the_grid_once_one_is_saved(client: LoggedInClient):
     client.post("/save_user_preferences", data={"practice_grid": "sentences,understand,produce,tap"})
     user = User.find(client.email)
     assert not UserPreference.practices_production(user)
+
+
+def test_a_grid_save_logs_the_grid_not_the_families_written_for_older_builds(client: LoggedInClient):
+    from zeeguu.core.constants import EVENT_PREFERENCE_CHANGED
+    from zeeguu.core.model import User, UserActivityData
+
+    client.post("/save_user_preferences", data={"practice_grid": "words,understand,produce,tap"})
+    user = User.find(client.email)
+    logged = [
+        each.value
+        for each in UserActivityData.query.filter_by(user_id=user.id, event=EVENT_PREFERENCE_CHANGED).all()
+    ]
+    assert logged == ["practice_grid"]
