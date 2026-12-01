@@ -411,20 +411,25 @@ def _user_key():
     is resolved here. Falls back to the session key when it doesn't resolve;
     the view rejects such a request anyway.
     """
-    from zeeguu.core.model.session import Session
-
-    session_uuid = flask.request.args.get("session") or flask.request.cookies.get("chocolatechip")
-    session = Session.find(session_uuid) if session_uuid else None
+    session = _request_session()
     return f"user:{session.user_id}" if session else _session_key()
+
+
+def _request_session():
+    """The request's Session, or None; looked up once per request (_user_key
+    and _is_dev both need it). Not validated: see _session_key."""
+    if "rate_limit_session" not in flask.g:
+        from zeeguu.core.model.session import Session
+
+        session_uuid = flask.request.args.get("session") or flask.request.cookies.get("chocolatechip")
+        flask.g.rate_limit_session = Session.find(session_uuid) if session_uuid else None
+    return flask.g.rate_limit_session
 
 
 def _is_dev():
     """Whether the request comes from an is_dev account (see _user_key: the
     limiter runs before @requires_session)."""
-    from zeeguu.core.model.session import Session
-
-    session_uuid = flask.request.args.get("session") or flask.request.cookies.get("chocolatechip")
-    session = Session.find(session_uuid) if session_uuid else None
+    session = _request_session()
     return bool(session and session.user and session.user.is_dev)
 
 
