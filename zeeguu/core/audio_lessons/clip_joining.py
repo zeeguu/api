@@ -13,7 +13,9 @@ come (heard in the first v8 word lesson, 1 Dec 2026):
    learned-language word in it is said in pieces ("The word for coffee is" +
    "kaffe" + "in Danish.", see lesson_script.spoken_line.spoken_lines), and
    there that silence is a break in the middle of the sentence. So where the
-   pieces of one sentence meet, it is cut.
+   pieces of one sentence meet, it is cut, and a short gap the length of one
+   between two words is put there instead: the same at every switch, however
+   much silence the TTS service happened to leave.
 """
 
 from dataclasses import dataclass, replace
@@ -26,8 +28,23 @@ from zeeguu.core.audio_lessons.lesson_script.voices import TEACHER, TEACHERS
 
 # Quieter than this counts as silence (dBFS)
 SILENCE_THRESHOLD = -50
-# How much silence a cut leaves, so a word is not cut into (ms)
+# Where speech starts: the first moment within this much of the clip's
+# loudest (dB). A clip can start with half a second of breath or room noise
+# above SILENCE_THRESHOLD: Google's Danish "var med," had ~650 ms of it at
+# -45 to -55 dB before the word at -27 (1 Dec 2026), and it was the break
+# heard after "...say this is".
+SPEECH_BELOW_PEAK = 30
+# Kept before where speech starts, so a soft first sound is not cut: the s
+# of Danish "skal" starts about 100 ms before the onset found (ms)
+ONSET_KEPT = 120
+# How much a cut leaves after a piece's last sound, so its fading end (the
+# s of "is") is not cut into (ms)
 SILENCE_KEPT = 40
+# The gap between the pieces of a sentence, as between two words (s). With
+# the silence the clips came with (0.3 to 0.6 s) the switch was a break;
+# with 40 ms kept at each side "…say this is" ran into "var med" as if cut
+# (Mircea, 1 Dec 2026). Tune by ear.
+WORD_GAP = 0.15
 # How far below the loudest a clip can be (full scale) a clip turned up stops,
 # so it does not distort (dB)
 HEADROOM = 1
@@ -119,18 +136,19 @@ def speech_in(clip):
 
 def without_silence_inside_sentences(lines):
     """The lines, where one runs into the next, without the silence at the
-    end of the one and at the start of the other."""
+    end of the one and at the start of the other, and WORD_GAP between them."""
     out = []
     for index, line in enumerate(lines):
         before = lines[index - 1] if index > 0 else None
         after = lines[index + 1] if index + 1 < len(lines) else None
-        clip = line.clip
+        clip, pause_after = line.clip, line.pause_after
         if clip is not None:
             if before is not None and runs_into(before, line):
                 clip = cut_silence_at_start(clip)
             if after is not None and runs_into(line, after):
                 clip = cut_silence_at_end(clip)
-        out.append(replace(line, clip=clip))
+                pause_after = WORD_GAP
+        out.append(replace(line, clip=clip, pause_after=pause_after))
     return out
 
 
@@ -147,11 +165,24 @@ def runs_into(line, following):
 
 
 def cut_silence_at_start(clip):
-    return clip[max(0, silence_at_start(clip) - SILENCE_KEPT):]
+    """clip from just before its speech starts: without the silence, or the
+    breath and room noise, before it."""
+    return clip[max(0, speech_onset(clip) - ONSET_KEPT):]
 
 
 def cut_silence_at_end(clip):
     return clip[: len(clip) - max(0, silence_at_end(clip) - SILENCE_KEPT)]
+
+
+def speech_onset(clip):
+    """When the speech in clip starts (ms): the first moment within
+    SPEECH_BELOW_PEAK of its loudest. Measured against the loudest moment,
+    not the average: the breath before a word is almost as loud as the
+    average, and was taken for speech (7 Danish words checked, 1 Dec 2026).
+    A clip of silence only: where its silence ends, as any clip."""
+    if clip.max_dBFS == float("-inf"):
+        return silence_at_start(clip)
+    return detect_leading_silence(clip, silence_threshold=clip.max_dBFS - SPEECH_BELOW_PEAK)
 
 
 def silence_at_start(clip):

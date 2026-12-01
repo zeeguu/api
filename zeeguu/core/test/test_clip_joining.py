@@ -3,7 +3,7 @@
 from pydub import AudioSegment
 from pydub.generators import Sine
 
-from zeeguu.core.audio_lessons.clip_joining import SILENCE_KEPT, SaidLine, ready_to_join
+from zeeguu.core.audio_lessons.clip_joining import ONSET_KEPT, SILENCE_KEPT, WORD_GAP, SaidLine, ready_to_join
 
 PADDING = 300  # ms of silence around the speech, as the TTS service returns it
 
@@ -23,7 +23,8 @@ def _lengths(lines):
     return [len(line.clip) for line in lines if line.clip is not None]
 
 
-CUT = PADDING - SILENCE_KEPT  # how much a cut takes off an edge
+END_CUT = PADDING - SILENCE_KEPT  # how much a cut takes off the end
+START_CUT = PADDING - ONSET_KEPT  # and off the start
 
 
 # Loudness
@@ -71,11 +72,15 @@ def test_the_pieces_of_a_teacher_sentence_lose_the_silence_between_them():
         SaidLine("teacher", "in Danish.", _clip(-20), 1),
     ]
 
-    assert _lengths(ready_to_join(lines)) == [
-        1100 - CUT,  # its end
-        1100 - 2 * CUT,  # both ends
-        1100 - CUT,  # its start; the pause after the sentence stays
+    out = ready_to_join(lines)
+
+    assert _lengths(out) == [
+        1100 - END_CUT,  # its end
+        1100 - START_CUT - END_CUT,  # both ends
+        1100 - START_CUT,  # its start
     ]
+    # A gap as between two words where they meet; the pause after the sentence stays
+    assert [line.pause_after for line in out] == [WORD_GAP, WORD_GAP, 1]
 
 
 def test_a_piece_that_ends_a_sentence_keeps_its_pause():
@@ -86,7 +91,7 @@ def test_a_piece_that_ends_a_sentence_keeps_its_pause():
         SaidLine("teacher", "Say it.", _clip(-20), 1),
     ]
 
-    assert _lengths(ready_to_join(lines)) == [1100 - CUT, 1100 - CUT, 1100]
+    assert _lengths(ready_to_join(lines)) == [1100 - END_CUT, 1100 - START_CUT, 1100]
 
 
 def test_two_speakers_never_run_together():
@@ -130,3 +135,51 @@ def test_a_quoted_sentence_end_keeps_its_pause():
     ]
 
     assert _lengths(ready_to_join(lines)) == [1100, 1100]
+
+
+def test_breath_before_a_word_is_cut_like_silence():
+    # As Google's Danish "var med," came: 650 ms of noise at about -48 dB,
+    # above what counts as silence, before the word at -10
+    noise = Sine(90).to_audio_segment(duration=650).apply_gain(-48 - Sine(90).to_audio_segment(duration=650).dBFS)
+    word = Sine(440).to_audio_segment(duration=500).apply_gain(-10 - Sine(440).to_audio_segment(duration=500).dBFS)
+    lines = [
+        SaidLine("teacher", "The most common way to say this is", _clip(-20), 0),
+        SaidLine("teacherl2", "var med,", noise + word, 0),
+        SaidLine("teacher", "and you can also say", _clip(-20), 1),
+    ]
+
+    danish = ready_to_join(lines)[1].clip
+
+    assert len(danish) == ONSET_KEPT + 500
+
+
+def test_a_piece_that_runs_into_a_word_is_asked_for_with_a_pause_after_it(monkeypatch):
+    # Sent bare, Google sometimes cut the piece's last word off ("...say this is")
+    from zeeguu.core.audio_lessons import voice_synthesizer
+
+    asked = []
+
+    def synthesize_segment(self, text, voice_type, *args, variety, mid_sentence=False):
+        asked.append((text, mid_sentence))
+        return "clip.mp3"
+
+    monkeypatch.setattr(voice_synthesizer.VoiceSynthesizer, "synthesize_segment", synthesize_segment)
+    monkeypatch.setattr(voice_synthesizer.AudioSegment, "from_mp3", staticmethod(lambda path: _clip(-20)))
+    synthesizer = object.__new__(voice_synthesizer.VoiceSynthesizer)
+    script = (
+        "Teacher: The most common way to say this is [0 seconds]\n"
+        "TeacherL2: var med, [0 seconds]\n"
+        "Teacher: and you can also say [0 seconds]\n"
+        "TeacherL2: deltog. [1 seconds]\n"
+        "Man: Vi var med. [1 seconds]\n"
+    )
+
+    synthesizer.say_script(script, "da", "en", variety=None)
+
+    assert asked == [
+        ("The most common way to say this is", True),
+        ("var med,", True),
+        ("and you can also say", True),
+        ("deltog.", False),  # ends the sentence: its own pause
+        ("Vi var med.", False),
+    ]
