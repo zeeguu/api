@@ -67,7 +67,7 @@ from zeeguu.core.audio_lessons.lesson_correctness_check import (
     read_report,
 )
 from zeeguu.core.audio_lessons.daily_lesson_generator import _lookup_sentence
-from zeeguu.core.audio_lessons.script_generator import _is_a_script
+from zeeguu.core.audio_lessons.script_generator import _is_a_script, read_as_written
 from zeeguu.core.llm_services.deepseek_service import DeepSeekService
 from zeeguu.core.model.audio_lesson_meaning import AudioLessonMeaning
 from zeeguu.core.model.language import Language
@@ -146,7 +146,9 @@ def to_check(lesson):
         translation=meaning.translation.content,
         validated=meaning.validated,
         context=context_of(meaning),
-        script=lesson.script,
+        # Read as it was checked when written: a v8 lesson's Teacher sentences
+        # are stored split at their <l2> spans, which the check misreads
+        script=read_as_written(lesson.marked_script) if lesson.marked_script else lesson.script,
     )
 
 
