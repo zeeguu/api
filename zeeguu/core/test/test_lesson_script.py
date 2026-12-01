@@ -767,6 +767,19 @@ def test_marked_word_lessons_have_the_learners_tuning_recorded(monkeypatch):
     assert lesson.dialogue_tuning == {"pace": -1, "repetition": 0, "length": 0}
 
 
+def test_a_lesson_with_a_word_lesson_from_before_markers_is_said_as_it_is(monkeypatch):
+    from types import SimpleNamespace
+
+    from zeeguu.core.audio_lessons import daily_lesson_generator as generator_module
+
+    generator = object.__new__(generator_module.DailyLessonGenerator)
+    monkeypatch.setattr(generator_module, "tuning_for", lambda user, language: LessonTuning(pace=-1))
+    lesson = SimpleNamespace(id=7, dialogue_tuning=None)
+    parts = [SimpleNamespace(marked_script=MARKED_B1), SimpleNamespace(marked_script=None)]
+    generator._say_at_learners_pace(None, lesson, None, parts)
+    assert lesson.dialogue_tuning is None  # not two paces in one lesson
+
+
 def test_when_the_learners_pace_cannot_be_said_they_hear_the_shared_audio(tmp_path, monkeypatch):
     def tts_down(script):
         raise RuntimeError("TTS quota")

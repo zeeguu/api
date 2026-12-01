@@ -558,10 +558,12 @@ class DailyLessonGenerator:
         marked scripts expanded with it, straight into the lesson's audio, all
         at one pace. language: the lesson's learned language, as its parts
         were written in (the learner may have switched since it was asked
-        for). Parts without a marked script, or a learner whose tuning is the
-        default, keep the shared audio.
+        for). A learner whose tuning is the default keeps the shared audio,
+        and so does a lesson with a part without a marked script (a word
+        lesson from before markers, reused), which could only be said as it
+        is: one pace for the whole lesson.
         """
-        if not any(part.marked_script for part in parts):
+        if not parts or not all(part.marked_script for part in parts):
             return
         tuning = tuning_for(user, language)
         if lesson_tuning.shared_lesson_values(tuning) == lesson_tuning.shared_lesson_values():
