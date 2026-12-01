@@ -335,9 +335,9 @@ class LessonBuilder:
         from zeeguu.core.audio_lessons import lesson_tuning
         from zeeguu.core.audio_lessons.lesson_script.expand import expand
 
-        values = lesson_tuning.shared_lesson_values(lesson_tuning.LessonTuning(**daily_lesson.dialogue_tuning))
         said = {}
         try:
+            values = lesson_tuning.shared_lesson_values(lesson_tuning.LessonTuning(**daily_lesson.dialogue_tuning))
             for idx, segment in enumerate(segments):
                 dialogue = segment.audio_lesson_dialogue if segment.segment_type == "dialogue_lesson" else None
                 if dialogue is None or not dialogue.marked_script:
