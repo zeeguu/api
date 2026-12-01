@@ -244,7 +244,7 @@ def shared_lesson_values(tuning: LessonTuning = None) -> dict:
     7-14 s at the slowest, 3-6 s at the fastest), and how often
     each answer is said. Without a tuning, the default:
     what the shared lesson is stored and voiced with. With the learner's, what
-    their own copy of its audio is said with (DailyAudioLesson.dialogue_tuning).
+    their lesson says it with (DailyAudioLesson.dialogue_tuning).
     """
     tuning = tuning or LessonTuning()
     values = prompt_values(tuning, DEFAULT_LESSON_MINUTES)

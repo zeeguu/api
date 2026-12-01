@@ -61,7 +61,7 @@ def main():
             lang_name = lesson.language.name if lesson.language else "?"
             print(f"  Deleting lesson {lesson.id} ({lang_name}, created {lesson.created_at})")
 
-            # Delete its audio files: the lesson's, and its own copy of its dialogue's
+            # Delete its audio file
             for relative in lesson.own_audio_file_paths:
                 audio_path = ZEEGUU_DATA_FOLDER + relative
                 if os.path.exists(audio_path):

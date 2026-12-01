@@ -94,7 +94,7 @@ def _move_answer_time(user, lesson, value):
     (UserPreference.AUDIO_LESSON_ANSWER_TIME) a step from the pace this
     lesson was said at, as length answers move the length: changing the
     answer on one lesson moves from the same place. The pace it was said
-    at: its own copy of a shared dialogue's (dialogue_tuning), an A0
+    at: the learner's, for a shared dialogue said at it (dialogue_tuning), an A0
     dialogue's (its tuning), the default for a shared dialogue said as
     it is; for a lesson from before any of those, the current setting.
     """
@@ -123,7 +123,7 @@ def _move_repetition(user, lesson, value):
 
 def _level_said_at(lesson, aspect):
     """The tuning level of `aspect` ("pace", "repetition") this lesson was
-    said with: its own copy of a shared dialogue's (dialogue_tuning), an
+    said with: the learner's, for a shared dialogue said at it (dialogue_tuning), an
     A0 dialogue's (its tuning), the default for a shared dialogue said as
     it is; None for a lesson from before any of those."""
     if lesson.dialogue_tuning:

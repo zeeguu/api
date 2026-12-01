@@ -65,8 +65,9 @@ class DailyAudioLesson(db.Model):
 
     # Lessons above A0 whose shared dialogue is said at the learner's own pace
     # and repetition (lesson_tuning.LessonTuning, as a dict): its marked script
-    # expanded again for them, into audio of this lesson's own
-    # (own_dialogue_audio_path). NULL: the shared dialogue's audio as it is.
+    # expanded again for them, said straight into this lesson's audio
+    # (LessonBuilder.build_daily_lesson). NULL: the shared dialogue's audio as
+    # it is.
     dialogue_tuning = Column(JSON, nullable=True)
 
     # NULL until the owner first generates a share link.
@@ -189,16 +190,10 @@ class DailyAudioLesson(db.Model):
         self.max_position_seconds = max(self.max_position_seconds or 0, clamped)
 
     @property
-    def own_dialogue_audio_path(self):
-        """Where this lesson's own copy of its dialogue's audio is, when it has
-        one (dialogue_tuning)."""
-        return f"/audio/daily_lessons/{self.id}-dialogue.mp3"
-
-    @property
     def own_audio_file_paths(self):
         """The audio files that are this lesson's alone, to delete with it; not
         the shared dialogue's or meaning lessons' it plays."""
-        return [self.audio_file_path, self.own_dialogue_audio_path]
+        return [self.audio_file_path]
 
     @property
     def takes_feedback(self):

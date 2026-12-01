@@ -320,6 +320,44 @@ class LessonBuilder:
         phrases = TRANSITION_PHRASES.get(teacher_language, TRANSITION_PHRASES["en"])
         return self._synthesize_teacher_phrase(voice_synthesizer, teacher_language, random.choice(phrases))
 
+    def _said_at_learners_pace(self, daily_lesson, segments, voice_synthesizer, variety) -> dict:
+        """
+        The shared parts of a lesson said at its learner's pace and repetition
+        (dialogue_tuning): each one's marked script expanded with it and said,
+        in memory, by its index in segments. The model is not asked again, and
+        the lines are already voiced (the segment cache), so this is mostly
+        joining audio. All or nothing, so the lesson is said at one pace: when
+        one part cannot be said, none is, the lesson plays the shared audio,
+        and its dialogue_tuning is cleared to say so.
+        """
+        if not daily_lesson.dialogue_tuning:
+            return {}
+        from zeeguu.core.audio_lessons import lesson_tuning
+        from zeeguu.core.audio_lessons.lesson_script.expand import expand
+
+        values = lesson_tuning.shared_lesson_values(lesson_tuning.LessonTuning(**daily_lesson.dialogue_tuning))
+        said = {}
+        try:
+            for idx, segment in enumerate(segments):
+                dialogue = segment.audio_lesson_dialogue if segment.segment_type == "dialogue_lesson" else None
+                if dialogue is None or not dialogue.marked_script:
+                    continue
+                said[idx] = voice_synthesizer.say_script(
+                    expand(dialogue.marked_script, values, chevrons=False),
+                    language_code=dialogue.language.code,
+                    teacher_language_code=dialogue.teacher_language.code,
+                    cefr_level=dialogue.difficulty_level,
+                    variety=variety,
+                )
+        except Exception as e:
+            from sentry_sdk import capture_exception
+
+            log(f"[build_daily_lesson] lesson {daily_lesson.id}: shared audio instead: {e}")
+            capture_exception(e)
+            daily_lesson.dialogue_tuning = None
+            return {}
+        return said
+
     def build_daily_lesson(self, daily_lesson: DailyAudioLesson, voice_synthesizer=None, *, variety: str) -> str:
         """
         Build a complete daily lesson by concatenating all segment audio files.
@@ -346,6 +384,7 @@ class LessonBuilder:
 
         # Process segments in order
         segments_list = list(daily_lesson.segments)
+        at_learners_pace = self._said_at_learners_pace(daily_lesson, segments_list, voice_synthesizer, variety)
 
         for idx, segment in enumerate(segments_list):
 
@@ -382,11 +421,10 @@ class LessonBuilder:
                     audio_segments.append(intro)
                     audio_segments.append(AudioSegment.silent(duration=1500))
 
-                relative_path = (
-                    daily_lesson.own_dialogue_audio_path
-                    if daily_lesson.dialogue_tuning
-                    else segment.audio_lesson_dialogue.audio_file_path
-                )
+                if idx in at_learners_pace:
+                    audio_segments.append(at_learners_pace[idx])
+                    continue
+                relative_path = segment.audio_lesson_dialogue.audio_file_path
                 if relative_path.startswith("/audio/"):
                     relative_path = relative_path[7:]
                 audio_path = os.path.join(self.audio_dir, relative_path)
