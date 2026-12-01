@@ -159,3 +159,109 @@ def test_not_for_a_lesson_without_a_dialogue(client):
     assert _read(client, _lesson(me)).status_code == 404
     assert _read(client, _lesson(me, _dialogue(me, script="Teacher: Hello."))).status_code == 404
 
+
+
+# The dialogues of a Vocabulary lesson: one per word lesson
+
+WORD_SCRIPT = """TeacherL2: kaffe [0.5 seconds]
+Teacher: In the following conversation you will hear it. [1 seconds]
+Woman: Vil du have en kaffe? [1 seconds]
+Man: Ja tak, en kaffe. [1 seconds]
+Teacher: Let's practice. [1 seconds]
+Teacher: Say: I would like a coffee. [5 seconds]
+Man: Jeg vil gerne have en kaffe. [3 seconds]
+"""
+
+
+def _word_lesson(email, scripts):
+    from zeeguu.core.model.audio_lesson_meaning import AudioLessonMeaning
+    from zeeguu.core.test.rules.meaning_rule import MeaningRule
+
+    lesson = DailyAudioLesson(user=User.find(email), created_by="test", duration_seconds=300)
+    db.session.add(lesson)
+    words = []
+    for order, script in enumerate(scripts, start=1):
+        word = AudioLessonMeaning(meaning=MeaningRule().meaning, script=script, difficulty_level="B1")
+        db.session.add(word)
+        db.session.add(
+            DailyAudioLessonSegment(lesson, segment_type="meaning_lesson", audio_lesson_meaning=word, sequence_order=order)
+        )
+        words.append(word)
+    db.session.commit()
+    return lesson.id, [(w.meaning.origin.content, w.meaning.translation.content) for w in words]
+
+
+def _read_all(client, lesson_id):
+    return client.client.get(client.append_session(f"/lesson_dialogues/{lesson_id}"))
+
+
+def test_each_word_of_a_vocabulary_lesson_has_its_dialogue(client):
+    lesson, words = _word_lesson(client.email, [WORD_SCRIPT, WORD_SCRIPT.replace("kaffe", "te")])
+
+    response = _read_all(client, lesson)
+
+    assert response.status_code == 200
+    dialogues = response.json["dialogues"]
+    assert [(d["word"], d["translation"]) for d in dialogues] == words  # in the order heard
+    assert [d["title"] for d in dialogues] == [word for word, _ in words]
+    assert [_words(p) for p in dialogues[1]["tokenized_paragraphs"]] == [
+        ["Vil", "du", "have", "en", "te", "?"],
+        ["Ja", "tak", ",", "en", "te", "."],
+    ]
+    assert dialogues[0]["speakers"] == ["Woman", "Man"]
+    # Made once, then shared
+    assert LessonDialogueText.query.count() == 2
+    assert _read_all(client, lesson).json["dialogues"][0]["source_id"] == dialogues[0]["source_id"]
+
+
+def test_a_word_lesson_without_a_dialogue_is_left_out(client):
+    lesson, words = _word_lesson(client.email, ["Teacher: Hello. [1 seconds]", WORD_SCRIPT])
+
+    assert [d["word"] for d in _read_all(client, lesson).json["dialogues"]] == [words[1][0]]
+
+
+def test_a_dialogue_lesson_has_its_one_dialogue_in_the_list_too(client):
+    me = client.email
+
+    dialogues = _read_all(client, _lesson(me, _dialogue(me))).json["dialogues"]
+
+    assert [d["title"] for d in dialogues] == ["Ordering coffee"]
+    assert "word" not in dialogues[0]
+
+
+def test_no_dialogues_for_someone_elses_lesson_or_one_without_any(client):
+    other = LoggedInClient(client.client, email="other@zeeguu.test")
+
+    assert _read_all(client, _word_lesson(other.email, [WORD_SCRIPT])[0]).status_code == 404
+    assert _read_all(client, _word_lesson(client.email, ["Teacher: Hello."])[0]).status_code == 404
+
+
+def test_a_tap_in_a_word_lessons_dialogue_is_at_the_word_lessons_level(client):
+    from zeeguu.core.model.lesson_dialogue_text import lesson_dialogue_level
+
+    lesson, _ = _word_lesson(client.email, [WORD_SCRIPT])
+    source_id = _read_all(client, lesson).json["dialogues"][0]["source_id"]
+
+    assert lesson_dialogue_level(source_id) == "B1"
+
+
+def test_a_word_whose_dialogue_fails_does_not_cost_the_others(client, monkeypatch):
+    from zeeguu.api.endpoints import short_texts
+
+    lesson, words = _word_lesson(client.email, [WORD_SCRIPT, WORD_SCRIPT.replace("kaffe", "te")])
+    real = short_texts.tokenize_for_reader
+    calls = []
+
+    def first_fails(content, language):
+        calls.append(content)
+        if len(calls) == 1:
+            raise RuntimeError("Stanza down")
+        return real(content, language)
+
+    monkeypatch.setattr(short_texts, "tokenize_for_reader", first_fails)
+    monkeypatch.setattr("sentry_sdk.capture_exception", lambda e: None)
+
+    response = _read_all(client, lesson)
+
+    assert response.status_code == 200
+    assert [d["word"] for d in response.json["dialogues"]] == [words[1][0]]

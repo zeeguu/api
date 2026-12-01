@@ -513,51 +513,104 @@ def lesson_dialogue(lesson_id):
     Made the first time anyone asks for it, then shared by everyone who heard
     that dialogue.
 
-    404 when the lesson is not the learner's or has no dialogue.
+    Only a topic or situation lesson's: app versions from before
+    /lesson_dialogues ask here. 404 when the lesson is not the learner's or
+    has no dialogue.
     """
-    from zeeguu.api.endpoints.short_texts import tokenize_for_reader
-    from zeeguu.core.audio_lessons.script_parser import dialogue_lines
-    from zeeguu.core.model import Bookmark, LessonDialogueText
-    from zeeguu.core.model.lesson_dialogue_text import NotOneParagraphPerLine
-
     user = User.find_by_id(flask.g.user_id)
     lesson = DailyAudioLesson.query.filter_by(id=lesson_id, user_id=user.id).one_or_none()
     lesson_dialogue = next(
         (s.audio_lesson_dialogue for s in lesson.segments if s.audio_lesson_dialogue),
         None,
     ) if lesson else None
-    if not lesson_dialogue:
+    dialogue = _readable_dialogue(user, lesson_dialogue) if lesson_dialogue else None
+    if not dialogue:
         return json_result({"error": "No dialogue in this lesson"}), 404
+    db.session.commit()
+    return json_result(dialogue)
 
-    text = LessonDialogueText.for_lesson_dialogue(lesson_dialogue)
+
+@api.route("/lesson_dialogues/<int:lesson_id>", methods=["GET"])
+@cross_domain
+@requires_session
+def lesson_dialogues(lesson_id):
+    """
+    The dialogues of one of the learner's daily lessons, in the order they
+    are heard: a topic or situation lesson's one, or one per word of a
+    Vocabulary lesson, each with its `word` and `translation`. Each as
+    /lesson_dialogue returns it: {"dialogues": [...]}.
+
+    404 when the lesson is not the learner's or has no dialogue to read.
+    """
+    user = User.find_by_id(flask.g.user_id)
+    lesson = DailyAudioLesson.query.filter_by(id=lesson_id, user_id=user.id).one_or_none()
+    dialogues = []
+    for segment in lesson.segments if lesson else []:
+        part = segment.audio_lesson_dialogue or segment.audio_lesson_meaning
+        if not part:
+            continue
+        # One word whose dialogue cannot be made (the tokenizer down, say)
+        # does not cost the learner the others: each is kept as it is made.
+        try:
+            dialogue = _readable_dialogue(user, part)
+            db.session.commit()
+        except Exception as e:
+            from sentry_sdk import capture_exception
+
+            db.session.rollback()
+            log(f"Lesson {lesson_id}: the dialogue of {part!r} could not be read: {e}")
+            capture_exception(e)
+            continue
+        if dialogue:
+            dialogues.append(dialogue)
+    if not dialogues:
+        return json_result({"error": "No dialogue in this lesson"}), 404
+    return json_result({"dialogues": dialogues})
+
+
+def _readable_dialogue(user, part):
+    """
+    The dialogue of `part` (an AudioLessonDialogue, or an AudioLessonMeaning:
+    a word lesson), as the reader shows it, made the first time anyone asks
+    for it; None when its script has no dialogue to read. Not committed.
+    """
+    from zeeguu.api.endpoints.short_texts import tokenize_for_reader
+    from zeeguu.core.audio_lessons.script_parser import dialogue_lines
+    from zeeguu.core.model import AudioLessonMeaning, Bookmark, LessonDialogueText
+    from zeeguu.core.model.lesson_dialogue_text import NotOneParagraphPerLine
+
+    word_lesson = isinstance(part, AudioLessonMeaning)
+    what = f"Word lesson {part.id}" if word_lesson else f"Dialogue lesson {part.id}"
+    text = LessonDialogueText.for_part(part)
     if not text:
         # An A0 lesson stores the dialogue as it was written (since 20 Nov
         # 2026), only Man and Woman lines (script_generator._dialogue_for_beginner
-        # checks that); for the others it is found in the voiced script.
-        lines = dialogue_lines(lesson_dialogue.dialogue_script or lesson_dialogue.script)
+        # checks that); for the others it is found in the voiced script: a
+        # word lesson plays its dialogue in one go before the drills too.
+        lines = dialogue_lines((None if word_lesson else part.dialogue_script) or part.script)
         if not lines:
-            log(f"Dialogue lesson {lesson_dialogue.id}: no dialogue to read in its script")
-            return json_result({"error": "No dialogue in this lesson"}), 404
+            log(f"{what}: no dialogue to read in its script")
+            return None
         try:
-            text = LessonDialogueText.find_or_create(db.session, lesson_dialogue, lines)
+            text = LessonDialogueText.find_or_create(db.session, part, lines)
         except NotOneParagraphPerLine as e:
-            log(f"Dialogue lesson {lesson_dialogue.id}: {e}")
-            return json_result({"error": "No dialogue in this lesson"}), 404
+            log(f"{what}: {e}")
+            return None
 
-    tokens = text.tokens(db.session, tokenize_for_reader)
-    db.session.commit()
-    return json_result(
-        {
-            "title": lesson_dialogue.title or lesson_dialogue.canonical_suggestion,
-            "language": text.language.code,
-            "source_id": text.source_id,
-            "speakers": text.speakers,
-            "tokenized_paragraphs": tokens,
-            "past_bookmarks": [
-                each.to_json(True) for each in Bookmark.find_all_for_user_and_source(user, text.source)
-            ],
-        }
-    )
+    dialogue = {
+        "title": part.meaning.origin.content if word_lesson else (part.title or part.canonical_suggestion),
+        "language": text.language.code,
+        "source_id": text.source_id,
+        "speakers": text.speakers,
+        "tokenized_paragraphs": text.tokens(db.session, tokenize_for_reader),
+        "past_bookmarks": [
+            each.to_json(True) for each in Bookmark.find_all_for_user_and_source(user, text.source)
+        ],
+    }
+    if word_lesson:
+        dialogue["word"] = part.meaning.origin.content
+        dialogue["translation"] = part.meaning.translation.content
+    return dialogue
 
 
 @api.route("/audio_lesson_feedback/<int:lesson_id>", methods=["POST"])
