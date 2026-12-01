@@ -83,9 +83,13 @@ def at_loudness(clip, target):
     speech = speech_in(clip)
     if speech is None:
         return clip
-    gain = target - speech.dBFS
-    most_without_distorting = -clip.max_dBFS - HEADROOM
-    return clip.apply_gain(min(gain, most_without_distorting))
+    # dBFS: 0 is the loudest a sound can be, everything else is below it
+    # (-20 is quieter than -10). speech.dBFS is how loud the speech is on
+    # average, clip.max_dBFS how loud its loudest moment is.
+    wanted_change = target - speech.dBFS  # + to turn it up, - to turn it down
+    # Turned up past 0, the loudest moment would be cut off and crackle
+    room_below_ceiling = -clip.max_dBFS - HEADROOM
+    return clip.apply_gain(min(wanted_change, room_below_ceiling))
 
 
 def speech_in(clip):
