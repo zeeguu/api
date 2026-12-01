@@ -43,7 +43,7 @@ The modules, in the order a script goes through them:
     voices          the voice names, and how they are written in a script
     roles           Learner/Other <-> Man/Woman
     markers         the line patterns the others share
-    spoken_line     SpokenLine, one line of the expanded script; «chevrons»
+    spoken_line     SpokenLine, one line of the expanded script; <l2> tags
     time_to_answer  how long the silence after a prompt is
     expand          the marked script -> the expanded script
     challenges      what the learner answered, kept for review

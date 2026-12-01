@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from zeeguu.core.audio_lessons.lesson_script.markers import DIALOGUE_MARKER, LINE_MARKER, REVIEW_MARKER, VOICE_LINE
-from zeeguu.core.audio_lessons.lesson_script.spoken_line import SpokenLine, spoken_lines, without_chevrons
+from zeeguu.core.audio_lessons.lesson_script.spoken_line import SpokenLine, spoken_lines, without_l2_tags
 from zeeguu.core.audio_lessons.lesson_script.time_to_answer import time_to_answer
 from zeeguu.core.audio_lessons.lesson_script.voices import PEOPLE, TEACHER, TEACHERS
 
@@ -50,7 +50,7 @@ def marked_lines(marked) -> list:
     The voice lines of a marked script, in order, and each [dialogue] as a
     line with no voice: where the dialogue is played, the line before an
     answer is the dialogue's last, not the line before [dialogue]. The title
-    and blank lines are left out. «Chevrons» are dropped outside Teacher lines,
+    and blank lines are left out. <l2> tags are dropped outside Teacher lines,
     as expand() drops them.
     """
     lines = []
@@ -64,7 +64,7 @@ def marked_lines(marked) -> list:
         voice, text = voice_line.groups()
         voice = voice.lower()
         marker = LINE_MARKER.search(text)
-        text = _clean(text) if voice == TEACHER else without_chevrons(_clean(text))
+        text = _clean(text) if voice == TEACHER else without_l2_tags(_clean(text))
         lines.append(MarkedLine(voice, text, marker.group(1).lower() if marker else None))
     return lines
 

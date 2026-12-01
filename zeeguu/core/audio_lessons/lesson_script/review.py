@@ -25,7 +25,7 @@ def with_review(expanded, review):
     in a script without one (prompt v4), before the closing dialogue
     and the Teacher's sentence that introduces it ("Listen again..."): before
     the last run of the two people's lines, and the Teacher lines right before
-    it (a sentence with «chevrons» is several of them). Nothing to put: the
+    it (a sentence with <l2> spans is several of them). Nothing to put: the
     script as it was.
     """
     lines = expanded.rstrip("\n").split("\n")
@@ -75,7 +75,7 @@ def _voice(line):
 def said_line_count(lines):
     """
     How many lines are said, as SECONDS_PER_LINE counts them, in expand_lines'
-    output: a Teacher sentence with «chevrons» is one line, though it is
+    output: a Teacher sentence with <l2> spans is one line, though it is
     several segments (SpokenLine.joined).
     """
     return sum(1 for line in lines if isinstance(line, SpokenLine) and not line.joined)

@@ -350,7 +350,7 @@ class LessonBuilder:
                 if not part.marked_script:
                     continue
                 said[idx] = voice_synthesizer.say_script(
-                    expand(part.marked_script, values, chevrons=False),
+                    expand(part.marked_script, values),
                     language_code=language.code,
                     # as AudioLessonMeaning says its teacher lines without one
                     teacher_language_code=part.teacher_language.code if part.teacher_language else "en",

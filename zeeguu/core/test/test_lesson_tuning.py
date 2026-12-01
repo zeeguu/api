@@ -16,7 +16,7 @@ from zeeguu.core.audio_lessons.lesson_tuning import (
     tuning_from,
 )
 from zeeguu.core.audio_lessons.next_situations import parse_suggestions
-from zeeguu.core.audio_lessons.script_generator import get_prompt_template
+from zeeguu.core.audio_lessons.script_generator import A0_LESSON_PROMPT, get_prompt_template
 
 
 def _rows(*pairs):
@@ -74,8 +74,15 @@ def test_the_prompt_writes_roles_and_says_who_is_who(learner, other):
     # No voices and no pronouns for the model to get wrong.
     assert "Man:" not in prompt and "Woman:" not in prompt
     assert "never with he, she, him or her" in prompt
-    # Learned-language words in a Teacher line go in chevrons, not on TeacherL2 lines.
-    assert "«kaffe»" in prompt and "TeacherL2" not in prompt
+    assert "TeacherL2" not in prompt
+
+
+def test_the_lesson_prompt_quotes_learned_language_words_in_l2_tags():
+    # The prompt prod uses, not the v4 above: a word in a Teacher line goes
+    # in <l2> tags, not on a TeacherL2 line, and so does a name.
+    prompt = get_prompt_template(A0_LESSON_PROMPT)
+    assert "<l2>kaffe</l2>" in prompt and "<l2>Mette</l2>" in prompt
+    assert "TeacherL2" not in prompt
 
 
 def test_the_prompt_names_the_exchange_and_has_no_cue():
