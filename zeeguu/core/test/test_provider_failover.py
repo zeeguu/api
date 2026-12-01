@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 import anthropic
 import httpx2  # the HTTP client the Anthropic SDK builds its errors on
 
+from zeeguu.core.llm_services import generators
 from zeeguu.core.llm_services import simplification_and_classification as sac
 
 # The exact body Anthropic returns when the monthly spend cap is reached. Note
@@ -168,9 +169,9 @@ class ProviderFailoverTest(TestCase):
         ) as llm, patch(
             "zeeguu.core.emailer.zeeguu_mailer.ZeeguuMailer.send_alert"
         ):
-            return sac._run_tasks(
-                sac.ASSESS_AND_SUMMARIZE,
-                "da", FIELDS, max_tokens=100, genie="deepseek"
+            return sac._run_generators(
+                generators.ASSESS_AND_SUMMARIZE,
+                "da", FIELDS, max_tokens=100, provider="deepseek"
             ), llm
 
     def setUp(self):
@@ -199,9 +200,9 @@ class ProviderFailoverTest(TestCase):
             "_call_simplification_llm",
             side_effect=[sac.ProviderUnavailable("capped"), ("ok", "claude")],
         ) as llm, patch("zeeguu.core.emailer.zeeguu_mailer.ZeeguuMailer.send_alert"):
-            sac._run_tasks(
-                sac.ASSESS_AND_SUMMARIZE,
-                "da", FIELDS, max_tokens=100, genie="deepseek", stop=stop
+            sac._run_generators(
+                generators.ASSESS_AND_SUMMARIZE,
+                "da", FIELDS, max_tokens=100, provider="deepseek", stop=stop
             )
         assert llm.call_args_list[1].kwargs["stop"] == stop
 
@@ -212,9 +213,9 @@ class ProviderFailoverTest(TestCase):
             sac, "_call_simplification_llm", side_effect=Exception("PAYWALL: nope")
         ) as llm:
             with self.assertRaises(Exception):
-                sac._run_tasks(
-                    sac.ASSESS_AND_SUMMARIZE,
-                    "da", FIELDS, max_tokens=100, genie="deepseek"
+                sac._run_generators(
+                    generators.ASSESS_AND_SUMMARIZE,
+                    "da", FIELDS, max_tokens=100, provider="deepseek"
                 )
         assert llm.call_count == 1, "must not have tried the other provider"
 
@@ -231,9 +232,9 @@ class ProviderFailoverTest(TestCase):
             side_effect=sac.ProviderUnavailable("out of credit"),
         ) as llm:
             with self.assertRaises(sac.ProviderUnavailable):
-                sac._run_tasks(
-                    sac.ASSESS_AND_SUMMARIZE,
-                    "da", FIELDS, max_tokens=100, genie="deepseek"
+                sac._run_generators(
+                    generators.ASSESS_AND_SUMMARIZE,
+                    "da", FIELDS, max_tokens=100, provider="deepseek"
                 )
         assert llm.call_count == 1
 
@@ -245,9 +246,9 @@ class ProviderFailoverTest(TestCase):
         assert llm.call_count == 1
 
 
-class TasksTest(TestCase):
-    """A fallback is a task: a genie TOGETHER WITH its own wish (prompt), not
-    "the other provider" granting whatever wish the first one was given."""
+class GeneratorsTest(TestCase):
+    """A fallback is a whole generator: a provider TOGETHER WITH its own prompt,
+    not "the other provider" given whatever prompt the first one had."""
 
     def setUp(self):
         sac._failover_notified.clear()
@@ -259,29 +260,29 @@ class TasksTest(TestCase):
             side_effect=[sac.ProviderUnavailable("capped"), ("ok", "model")],
         ) as llm, patch("zeeguu.core.emailer.zeeguu_mailer.ZeeguuMailer.send_alert"):
             try:
-                sac._run_tasks(
-                    feature, "da", FIELDS, max_tokens=100, genie=provider
+                sac._run_generators(
+                    feature, "da", FIELDS, max_tokens=100, provider=provider
                 )
             except sac.ProviderUnavailable:
                 pass
         return [c[0][1] for c in llm.call_args_list]  # providers called
 
-    def test_the_fallback_gets_its_own_wish(self):
-        tasks = {
-            "feature": sac._prioritized(
-                sac.Task("deepseek", lambda language: "DEEPSEEK PROMPT {title}"),
-                sac.Task("anthropic", lambda language: "HAIKU PROMPT {title}"),
+    def test_the_fallback_gets_its_own_prompt(self):
+        feature_generators = {
+            "feature": generators.prioritized(
+                generators.Generator("deepseek", lambda language: "DEEPSEEK PROMPT {title}"),
+                generators.Generator("anthropic", lambda language: "HAIKU PROMPT {title}"),
             )
         }
-        with patch.dict(sac._TASKS, tasks), patch.dict(
+        with patch.dict(generators.GENERATORS, feature_generators), patch.dict(
             "os.environ", BOTH_KEYS, clear=False
         ), patch.object(
             sac,
             "_call_simplification_llm",
             side_effect=[sac.ProviderUnavailable("capped"), ("ok", "model")],
         ) as llm, patch("zeeguu.core.emailer.zeeguu_mailer.ZeeguuMailer.send_alert"):
-            sac._run_tasks(
-                "feature", "da", FIELDS, max_tokens=100, genie="deepseek", correction=" FIX"
+            sac._run_generators(
+                "feature", "da", FIELDS, max_tokens=100, provider="deepseek", correction=" FIX"
             )
         sent = [(c[0][0], c[0][1]) for c in llm.call_args_list]
         assert sent == [
@@ -289,20 +290,23 @@ class TasksTest(TestCase):
             ("HAIKU PROMPT Titel FIX", "anthropic"),
         ]
 
-    def test_a_task_without_a_wish_gets_the_previous_ones(self):
+    def test_a_generator_without_a_prompt_gets_the_previous_ones(self):
         first = lambda language: "SHARED {title}"
-        tasks = sac._prioritized(sac.Task("deepseek", first), sac.Task("anthropic"))
-        assert tasks == [("deepseek", first), ("anthropic", first)]
+        declared = generators.prioritized(
+            generators.Generator("deepseek", first),
+            generators.Generator("anthropic"),
+        )
+        assert declared == [("deepseek", first), ("anthropic", first)]
 
-    def test_the_first_task_must_have_a_wish(self):
+    def test_the_first_generator_must_have_a_prompt(self):
         with self.assertRaises(ValueError):
-            sac._prioritized(sac.Task("deepseek"))
+            generators.prioritized(generators.Generator("deepseek"))
 
-    def test_without_a_requested_genie_the_declared_order_decides(self):
-        assert self._fail_over(sac.ASSESS_AND_SUMMARIZE, None) == ["deepseek", "anthropic"]
+    def test_without_a_requested_provider_the_declared_order_decides(self):
+        assert self._fail_over(generators.ASSESS_AND_SUMMARIZE, None) == ["deepseek", "anthropic"]
 
-    def test_a_first_genie_without_an_api_key_is_skipped(self):
-        """The old missing-key fallback, now done by the task order."""
+    def test_a_first_provider_without_an_api_key_is_skipped(self):
+        """The old missing-key fallback, now done by the generator order."""
         with patch.dict(
             "os.environ",
             {"DEEPSEEK_API_SIMPLIFICATIONS": "", "ANTHROPIC_TEXT_SIMPLIFICATION_KEY": "k"},
@@ -310,44 +314,46 @@ class TasksTest(TestCase):
         ), patch.object(
             sac, "_call_simplification_llm", return_value=("ok", "model")
         ) as llm:
-            _, _, genie = sac._run_tasks(sac.ASSESS_AND_SUMMARIZE, "da", FIELDS, 100)
-        assert genie == "anthropic" and llm.call_count == 1
+            _, _, provider = sac._run_generators(
+                generators.ASSESS_AND_SUMMARIZE, "da", FIELDS, 100
+            )
+        assert provider == "anthropic" and llm.call_count == 1
 
-    def test_no_api_key_for_any_genie_is_an_error(self):
+    def test_no_api_key_for_any_generator_is_an_error(self):
         with patch.dict(
             "os.environ",
             {"DEEPSEEK_API_SIMPLIFICATIONS": "", "ANTHROPIC_TEXT_SIMPLIFICATION_KEY": ""},
             clear=False,
         ):
             with self.assertRaises(Exception):
-                sac._run_tasks(sac.ASSESS_AND_SUMMARIZE, "da", FIELDS, 100)
+                sac._run_generators(generators.ASSESS_AND_SUMMARIZE, "da", FIELDS, 100)
 
     def test_the_assess_prompt_fails_over_both_ways(self):
-        assert self._fail_over(sac.ASSESS_AND_SUMMARIZE, "deepseek") == [
+        assert self._fail_over(generators.ASSESS_AND_SUMMARIZE, "deepseek") == [
             "deepseek",
             "anthropic",
         ]
-        assert self._fail_over(sac.ASSESS_AND_SUMMARIZE, "anthropic") == [
+        assert self._fail_over(generators.ASSESS_AND_SUMMARIZE, "anthropic") == [
             "anthropic",
             "deepseek",
         ]
 
-    def test_adaptive_simplification_has_no_deepseek_task(self):
+    def test_adaptive_simplification_has_no_deepseek_generator(self):
         """Its prompt's bare-word "unfinished" exit is one DeepSeek takes on
         complete articles (api#717): an Anthropic outage must not send those
         articles there, where they would be marked paywalled."""
-        assert self._fail_over(sac.ADAPTIVE_SIMPLIFICATION, "anthropic") == ["anthropic"]
+        assert self._fail_over(generators.ADAPTIVE_SIMPLIFICATION, "anthropic") == ["anthropic"]
 
-    def test_a_provider_without_a_task_for_the_feature_is_not_used(self):
-        assert self._fail_over(sac.ADAPTIVE_SIMPLIFICATION, "deepseek") == ["anthropic"]
+    def test_a_provider_without_a_generator_for_the_feature_is_not_used(self):
+        assert self._fail_over(generators.ADAPTIVE_SIMPLIFICATION, "deepseek") == ["anthropic"]
 
-    def test_every_task_has_a_known_genie_and_a_wish(self):
-        for tasks in sac._TASKS.values():
-            providers = [task.genie for task in tasks]
+    def test_every_generator_has_a_known_provider_and_a_prompt(self):
+        for declared in generators.GENERATORS.values():
+            providers = [generator.provider for generator in declared]
             assert set(providers) <= {"deepseek", "anthropic"}
             assert len(providers) == len(set(providers))
-            for task in tasks:
-                assert "{content}" in task.wish("da")
+            for generator in declared:
+                assert "{content}" in generator.prompt("da")
 
 
 class AssessFailoverAttributionTest(TestCase):
@@ -401,9 +407,9 @@ class FailoverNotificationTest(TestCase):
             "zeeguu.core.emailer.zeeguu_mailer.ZeeguuMailer.send_alert"
         ) as send_mail:
             for _ in range(times):
-                sac._run_tasks(
-                    sac.ASSESS_AND_SUMMARIZE,
-                    "da", FIELDS, max_tokens=100, genie="deepseek"
+                sac._run_generators(
+                    generators.ASSESS_AND_SUMMARIZE,
+                    "da", FIELDS, max_tokens=100, provider="deepseek"
                 )
             return send_mail
 
@@ -433,9 +439,9 @@ class FailoverNotificationTest(TestCase):
             "zeeguu.core.emailer.zeeguu_mailer.ZeeguuMailer.send_alert",
             side_effect=Exception("SMTP down"),
         ):
-            result, _, used = sac._run_tasks(
-                sac.ASSESS_AND_SUMMARIZE,
-                "da", FIELDS, max_tokens=100, genie="deepseek"
+            result, _, used = sac._run_generators(
+                generators.ASSESS_AND_SUMMARIZE,
+                "da", FIELDS, max_tokens=100, provider="deepseek"
             )
         assert result == "ok"
         assert used == "anthropic"
@@ -454,8 +460,8 @@ class FailoverNotificationTest(TestCase):
             "zeeguu.core.emailer.zeeguu_mailer.ZeeguuMailer.send_alert"
         ) as send_mail:
             with self.assertRaises(sac.ProviderUnavailable):
-                sac._run_tasks(
-                    sac.ASSESS_AND_SUMMARIZE,
-                    "da", FIELDS, max_tokens=100, genie="deepseek"
+                sac._run_generators(
+                    generators.ASSESS_AND_SUMMARIZE,
+                    "da", FIELDS, max_tokens=100, provider="deepseek"
                 )
         assert send_mail.call_count == 0
