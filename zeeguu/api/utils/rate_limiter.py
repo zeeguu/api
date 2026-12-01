@@ -38,11 +38,14 @@ class Limit:
            it: 60 students signing in correctly cost nothing at all.
            "successes" is the reverse, for endpoints where only the request
            that did something is the costly one.
+    dev_exempt: is_dev accounts are not counted, for a limit that only keeps
+           learners from spending too much and gets in the way of testing.
     """
 
     rate: str
     key: str = "ip"
     count: str = "all"
+    dev_exempt: bool = False
 
     def __post_init__(self):
         # A misspelt count would fall through to charging every request, which
@@ -206,7 +209,9 @@ RATE_LIMITS = {
     # "apply to today" goes through here too. Per account, not per session, so a
     # second device doesn't double the allowance. Only successful deletes count,
     # so a 404 on an already-gone lesson doesn't use any of it up.
-    "endpoints.delete_todays_lesson": Limit("3 per 5 hours", key="user", count="successes"),
+    # Not for is_dev: testing a lesson means deleting and regenerating it again
+    # and again.
+    "endpoints.delete_todays_lesson": Limit("3 per 5 hours", key="user", count="successes", dev_exempt=True),
 
     # --- Paid calls: LLM, machine translation, text to speech ---------------
     #
@@ -413,6 +418,16 @@ def _user_key():
     return f"user:{session.user_id}" if session else _session_key()
 
 
+def _is_dev():
+    """Whether the request comes from an is_dev account (see _user_key: the
+    limiter runs before @requires_session)."""
+    from zeeguu.core.model.session import Session
+
+    session_uuid = flask.request.args.get("session") or flask.request.cookies.get("chocolatechip")
+    session = Session.find(session_uuid) if session_uuid else None
+    return bool(session and session.user and session.user.is_dev)
+
+
 def _storage_uri(app):
     """
     Where the counters live. memory:// keeps them inside each gunicorn worker,
@@ -544,6 +559,7 @@ def apply_rate_limits_to_endpoints(app):
                 limit.rate,
                 key_func=key_funcs[limit.key],
                 deduct_when=deduct_when,
+                exempt_when=_is_dev if limit.dev_exempt else None,
             )(app.view_functions[endpoint])
 
 
