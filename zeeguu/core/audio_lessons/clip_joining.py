@@ -13,7 +13,9 @@ come (heard in the first v8 word lesson, 1 Dec 2026):
    learned-language word in it is said in pieces ("The word for coffee is" +
    "kaffe" + "in Danish.", see lesson_script.spoken_line.spoken_lines), and
    there that silence is a break in the middle of the sentence. So where the
-   pieces of one sentence meet, it is cut.
+   pieces of one sentence meet, it is cut, and a short gap the length of one
+   between two words is put there instead: the same at every switch, however
+   much silence the TTS service happened to leave.
 """
 
 from dataclasses import dataclass, replace
@@ -26,8 +28,13 @@ from zeeguu.core.audio_lessons.lesson_script.voices import TEACHER, TEACHERS
 
 # Quieter than this counts as silence (dBFS)
 SILENCE_THRESHOLD = -50
-# How much silence a cut leaves, so a word is not cut into (ms)
-SILENCE_KEPT = 40
+# How much silence a cut leaves, so a word's last sound is not cut into (ms)
+SILENCE_KEPT = 10
+# The gap between the pieces of a sentence, as between two words (s). With
+# the silence the clips came with (0.3 to 0.6 s) the switch was a break;
+# with 40 ms kept at each side "…say this is" ran into "var med" as if cut
+# (Mircea, 1 Dec 2026). Tune by ear.
+WORD_GAP = 0.15
 # How far below the loudest a clip can be (full scale) a clip turned up stops,
 # so it does not distort (dB)
 HEADROOM = 1
@@ -119,18 +126,19 @@ def speech_in(clip):
 
 def without_silence_inside_sentences(lines):
     """The lines, where one runs into the next, without the silence at the
-    end of the one and at the start of the other."""
+    end of the one and at the start of the other, and WORD_GAP between them."""
     out = []
     for index, line in enumerate(lines):
         before = lines[index - 1] if index > 0 else None
         after = lines[index + 1] if index + 1 < len(lines) else None
-        clip = line.clip
+        clip, pause_after = line.clip, line.pause_after
         if clip is not None:
             if before is not None and runs_into(before, line):
                 clip = cut_silence_at_start(clip)
             if after is not None and runs_into(line, after):
                 clip = cut_silence_at_end(clip)
-        out.append(replace(line, clip=clip))
+                pause_after = WORD_GAP
+        out.append(replace(line, clip=clip, pause_after=pause_after))
     return out
 
 

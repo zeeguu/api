@@ -3,7 +3,7 @@
 from pydub import AudioSegment
 from pydub.generators import Sine
 
-from zeeguu.core.audio_lessons.clip_joining import SILENCE_KEPT, SaidLine, ready_to_join
+from zeeguu.core.audio_lessons.clip_joining import SILENCE_KEPT, WORD_GAP, SaidLine, ready_to_join
 
 PADDING = 300  # ms of silence around the speech, as the TTS service returns it
 
@@ -71,11 +71,15 @@ def test_the_pieces_of_a_teacher_sentence_lose_the_silence_between_them():
         SaidLine("teacher", "in Danish.", _clip(-20), 1),
     ]
 
-    assert _lengths(ready_to_join(lines)) == [
+    out = ready_to_join(lines)
+
+    assert _lengths(out) == [
         1100 - CUT,  # its end
         1100 - 2 * CUT,  # both ends
-        1100 - CUT,  # its start; the pause after the sentence stays
+        1100 - CUT,  # its start
     ]
+    # A gap as between two words where they meet; the pause after the sentence stays
+    assert [line.pause_after for line in out] == [WORD_GAP, WORD_GAP, 1]
 
 
 def test_a_piece_that_ends_a_sentence_keeps_its_pause():
