@@ -4,8 +4,9 @@ itself: an MWE rule, a lexicon entry, a parser upgrade. Nothing else
 invalidates cached tokens, and a text tokenized before the change keeps its
 old grouping.
 
-Five caches hold tokens:
+Six caches hold tokens:
   articles             dropped; rebuilt on next read
+  video captions       dropped; rebuilt on next read
   pasted texts         cleared; rebuilt on next read (a handful)
   lesson dialogues     cleared; rebuilt on next read
   bookmark contexts    re-tokenized here: rebuilt on read, an exercise
@@ -17,7 +18,8 @@ A text that fails to re-tokenize keeps its old tokens.
 Run through tools/cleanup_tokenization_cache.py --language CODE, in the
 run_task container: it talks to stanza_crawl, so the tens of thousands of
 calls made here stay off the Stanza service live readers wait on. Articles,
-pasted texts and lesson dialogues still rebuild on that service, as each is next read.
+video captions, pasted texts and lesson dialogues still rebuild on that service,
+as each is next read.
 """
 
 from sqlalchemy import select
@@ -25,6 +27,7 @@ from sqlalchemy import select
 from zeeguu.core.model.article import Article
 from zeeguu.core.model.article_tokenization_cache import ArticleTokenizationCache
 from zeeguu.core.model.bookmark_context import BookmarkContext
+from zeeguu.core.model.caption_tokenization_cache import CaptionTokenizationCache
 from zeeguu.core.model.level_adapted_article_text import LevelAdaptedArticleText
 from zeeguu.core.model.lesson_dialogue_text import LessonDialogueText
 from zeeguu.core.model.short_text import ShortText
@@ -63,6 +66,7 @@ def _level_adapted(language):
 def count_cached(session, language):
     return {
         "articles": ArticleTokenizationCache.count_for_language(session, language.code),
+        "video captions": CaptionTokenizationCache.count_for_language(session, language.code),
         "pasted texts": _short_texts(language).count(),
         "lesson dialogues": _lesson_dialogues(language).count(),
         "bookmark contexts": _bookmark_contexts(language).count(),
@@ -71,8 +75,9 @@ def count_cached(session, language):
 
 
 def clear_rebuildable(session, language):
-    """Drop the tokens that are rebuilt on next read: articles, pasted texts, lesson dialogues."""
+    """Drop the tokens that are rebuilt on next read: articles, video captions, pasted texts, lesson dialogues."""
     ArticleTokenizationCache.delete_for_language(session, language.code)
+    CaptionTokenizationCache.delete_for_language(session, language.code)
     _short_texts(language).update(
         {ShortText.tokenized_paragraphs: None}, synchronize_session=False
     )
