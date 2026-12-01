@@ -28,6 +28,14 @@ from zeeguu.core.audio_lessons.lesson_script.voices import TEACHER, TEACHERS
 
 # Quieter than this counts as silence (dBFS)
 SILENCE_THRESHOLD = -50
+# Where speech starts: the first moment within this much of the clip's
+# loudest (dB). A clip can start with half a second of breath or room noise
+# above SILENCE_THRESHOLD: Google's Danish "var med," had ~650 ms of it at
+# -45 to -55 dB before the word at -27 (1 Dec 2026), and it was the break
+# heard after "...say this is".
+SPEECH_BELOW_PEAK = 30
+# Kept before where speech starts, so a soft first sound is not cut (ms)
+ONSET_KEPT = 80
 # How much silence a cut leaves, so a word's last sound is not cut into (ms)
 SILENCE_KEPT = 10
 # The gap between the pieces of a sentence, as between two words (s). With
@@ -155,11 +163,19 @@ def runs_into(line, following):
 
 
 def cut_silence_at_start(clip):
-    return clip[max(0, silence_at_start(clip) - SILENCE_KEPT):]
+    """clip from just before its speech starts: without the silence, or the
+    breath and room noise, before it."""
+    return clip[max(0, speech_onset(clip) - ONSET_KEPT):]
 
 
 def cut_silence_at_end(clip):
     return clip[: len(clip) - max(0, silence_at_end(clip) - SILENCE_KEPT)]
+
+
+def speech_onset(clip):
+    """When the speech in clip starts (ms): the first moment within
+    SPEECH_BELOW_PEAK of its loudest."""
+    return detect_leading_silence(clip, silence_threshold=clip.max_dBFS - SPEECH_BELOW_PEAK)
 
 
 def silence_at_start(clip):

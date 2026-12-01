@@ -5,6 +5,7 @@ Uses Azure for languages not well-supported by Google (e.g., Greek with male voi
 
 import os
 import hashlib
+from xml.sax.saxutils import escape as xml_escape
 from typing import List, Tuple
 from google.cloud import texttospeech
 from pydub import AudioSegment
@@ -17,12 +18,16 @@ from zeeguu.core.audio_lessons.voice_config import (
     VOICE_CONFIG,
 )
 from zeeguu.core.audio_lessons.azure_voice_synthesizer import AzureVoiceSynthesizer
-from zeeguu.core.audio_lessons.clip_joining import SaidLine, ready_to_join
+from zeeguu.core.audio_lessons.clip_joining import SaidLine, ready_to_join, runs_into
 from zeeguu.core.audio_lessons.script_parser import parse_script, unknown_speaker_labels
 from zeeguu.logging import log
 
 # For lines marked [slow]: a new word said once slowly in an A0 lesson.
 SLOW_SPEAKING_RATE = 0.7
+
+# After a piece of a sentence, so the voice says its last word to the end
+# (synthesize_segment); cut again when the pieces are joined
+MID_SENTENCE_PAUSE = '<break time="200ms"/>'
 
 
 class VoiceSynthesizer:
@@ -99,11 +104,12 @@ class VoiceSynthesizer:
         return {"language_code": language, "name": voice_id}
 
     def text_to_speech(
-        self, text: str, voice_config: dict, speaking_rate: float = 1.0
+        self, text: str, voice_config: dict, speaking_rate: float = 1.0, mid_sentence: bool = False
     ) -> bytes:
         """
         Convert text to speech using Google Cloud TTS or Azure TTS.
         Routes to appropriate provider based on language configuration.
+        mid_sentence: see synthesize_segment (Google only).
         """
         language_code = voice_config["language_code"]
         voice_name = voice_config["name"]
@@ -120,7 +126,12 @@ class VoiceSynthesizer:
             )
         else:
             # Use Google TTS (default)
-            synthesis_input = texttospeech.SynthesisInput(text=text)
+            if mid_sentence:
+                synthesis_input = texttospeech.SynthesisInput(
+                    ssml=f"<speak>{xml_escape(text)}{MID_SENTENCE_PAUSE}</speak>"
+                )
+            else:
+                synthesis_input = texttospeech.SynthesisInput(text=text)
 
             voice = texttospeech.VoiceSelectionParams(
                 language_code=language_code, name=voice_name
@@ -148,10 +159,16 @@ class VoiceSynthesizer:
         return os.path.join(self.segments_dir, f"{voice_id}_{content_hash}.mp3")
 
     def synthesize_segment(
-        self, text: str, voice_type: str, language_code: str, speaking_rate: float = 1.0, teacher_language: str = None, *, variety: str
+        self, text: str, voice_type: str, language_code: str, speaking_rate: float = 1.0, teacher_language: str = None, *, variety: str, mid_sentence: bool = False
     ) -> str:
         """
         Synthesize a single text segment and cache it.
+
+        mid_sentence: the text is a piece of a sentence that goes on in another
+        voice ("The most common way to say this is" + <l2>var med</l2>). Asked
+        for with a pause after it (cut again when joined, clip_joining): sent
+        bare, Google sometimes returned such a piece with its last word cut
+        off ("is", 1 Dec 2026), and the same text another time whole.
 
         Returns:
             Path to the generated MP3 file
@@ -162,7 +179,9 @@ class VoiceSynthesizer:
         # Check if we already have this audio cached. The cache needs no variety
         # of its own: the voice id it hashes already carries the locale, so the
         # same sentence in nl-BE and nl-NL lands in two different files.
-        cached_path = self.get_cached_audio_path(text, voice_id, speaking_rate)
+        # Not the bare piece's cache entry: that one may have its end cut off
+        cache_key = text + MID_SENTENCE_PAUSE if mid_sentence else text
+        cached_path = self.get_cached_audio_path(cache_key, voice_id, speaking_rate)
         if os.path.exists(cached_path):
             log(f"Using cached audio for: {text[:50]}...")
             return cached_path
@@ -171,7 +190,7 @@ class VoiceSynthesizer:
         log(
             f"Generating TTS for ({voice_type}) at {speaking_rate}x speed: {text[:50]}..."
         )
-        audio_content = self.text_to_speech(text, voice_config, speaking_rate)
+        audio_content = self.text_to_speech(text, voice_config, speaking_rate, mid_sentence=mid_sentence)
 
         # Save to cache
         with open(cached_path, "wb") as f:
@@ -210,7 +229,7 @@ class VoiceSynthesizer:
             speaking_rate = 0.9
 
         said = []
-        for voice_type, text, silence_duration, slow in segments:
+        for index, (voice_type, text, silence_duration, slow) in enumerate(segments):
             if voice_type == "silence":
                 said.append(SaidLine(None, None, None, silence_duration))
             else:
@@ -224,8 +243,14 @@ class VoiceSynthesizer:
                     # the whole word keeps it natural, which saying it in syllables
                     # with TTS does not ("ka.ka. fee.fee").
                     rate = SLOW_SPEAKING_RATE
+                following = segments[index + 1] if index + 1 < len(segments) else None
+                mid_sentence = following is not None and runs_into(
+                    SaidLine(voice_type, text, None, silence_duration),
+                    SaidLine(following[0], following[1], None, following[2]),
+                )
                 audio_path = self.synthesize_segment(
-                    text, voice_type, language_code, rate, teacher_language_code, variety=variety
+                    text, voice_type, language_code, rate, teacher_language_code,
+                    variety=variety, mid_sentence=mid_sentence,
                 )
                 said.append(SaidLine(voice_type, text, AudioSegment.from_mp3(audio_path), silence_duration))
 
