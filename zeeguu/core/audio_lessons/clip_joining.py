@@ -34,10 +34,12 @@ SILENCE_THRESHOLD = -50
 # -45 to -55 dB before the word at -27 (1 Dec 2026), and it was the break
 # heard after "...say this is".
 SPEECH_BELOW_PEAK = 30
-# Kept before where speech starts, so a soft first sound is not cut (ms)
-ONSET_KEPT = 80
-# How much silence a cut leaves, so a word's last sound is not cut into (ms)
-SILENCE_KEPT = 10
+# Kept before where speech starts, so a soft first sound is not cut: the s
+# of Danish "skal" starts about 100 ms before the onset found (ms)
+ONSET_KEPT = 120
+# How much a cut leaves after a piece's last sound, so its fading end (the
+# s of "is") is not cut into (ms)
+SILENCE_KEPT = 40
 # The gap between the pieces of a sentence, as between two words (s). With
 # the silence the clips came with (0.3 to 0.6 s) the switch was a break;
 # with 40 ms kept at each side "…say this is" ran into "var med" as if cut
@@ -174,7 +176,12 @@ def cut_silence_at_end(clip):
 
 def speech_onset(clip):
     """When the speech in clip starts (ms): the first moment within
-    SPEECH_BELOW_PEAK of its loudest."""
+    SPEECH_BELOW_PEAK of its loudest. Measured against the loudest moment,
+    not the average: the breath before a word is almost as loud as the
+    average, and was taken for speech (7 Danish words checked, 1 Dec 2026).
+    A clip of silence only: where its silence ends, as any clip."""
+    if clip.max_dBFS == float("-inf"):
+        return silence_at_start(clip)
     return detect_leading_silence(clip, silence_threshold=clip.max_dBFS - SPEECH_BELOW_PEAK)
 
 

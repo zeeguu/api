@@ -179,6 +179,8 @@ class VoiceSynthesizer:
         # Check if we already have this audio cached. The cache needs no variety
         # of its own: the voice id it hashes already carries the locale, so the
         # same sentence in nl-BE and nl-NL lands in two different files.
+        # Only Google is asked for the pause (text_to_speech)
+        mid_sentence = mid_sentence and not self._uses_azure(voice_config["language_code"])
         # Not the bare piece's cache entry: that one may have its end cut off
         cache_key = text + MID_SENTENCE_PAUSE if mid_sentence else text
         cached_path = self.get_cached_audio_path(cache_key, voice_id, speaking_rate)
