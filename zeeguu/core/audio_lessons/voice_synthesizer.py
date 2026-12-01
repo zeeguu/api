@@ -23,6 +23,65 @@ from zeeguu.logging import log
 # For lines marked [slow]: a new word said once slowly in an A0 lesson.
 SLOW_SPEAKING_RATE = 0.7
 
+# Quieter than this is silence, for trimming a clip's edges (dBFS)
+SILENCE_THRESHOLD = -50
+# Kept at a trimmed edge, so a word does not start or end clipped (ms)
+EDGE_KEPT = 40
+
+
+def evened(said):
+    """
+    The clips of a script, ready to join: [(clip, seconds of silence after)]
+    from said, [(voice, clip, seconds of silence after)] (voice and clip None
+    for a silence line).
+
+    Every voice at the loudness of the script's Teacher: the voices come from
+    the TTS service at different levels, and in a word lesson the Danish voice
+    was louder than the English Teacher (1 Dec 2026). A script with no Teacher
+    keeps its levels.
+
+    And the pieces of one Teacher sentence (spoken_lines: the Teacher's voice,
+    then a learned-language word in the other, with 0 s between them) without
+    the silence the TTS service puts at the start and end of every clip,
+    which made a break at each switch of language.
+    """
+    teacher = [_speech_dbfs(clip) for voice, clip, _ in said if voice == "teacher"]
+    teacher = [dbfs for dbfs in teacher if dbfs is not None]
+    level = sum(teacher) / len(teacher) if teacher else None
+    out = []
+    glued = False  # the clip before this one runs straight into it
+    for voice, clip, silence_after in said:
+        if clip is not None:
+            dbfs = _speech_dbfs(clip)
+            if level is not None and dbfs is not None:
+                clip = clip.apply_gain(level - dbfs)
+            if glued:
+                clip = clip[_trimmable(clip):]
+            if silence_after == 0:
+                clip = clip[: len(clip) - _trimmable(clip.reverse())]
+        out.append((clip, silence_after))
+        glued = clip is not None and silence_after == 0
+    return out
+
+
+def _speech_dbfs(clip):
+    """How loud the speech in clip is, its silent edges left out: a short word
+    has as much silence around it as a long sentence, which would otherwise
+    count as quiet. None for a clip of silence only."""
+    from pydub.silence import detect_leading_silence
+
+    start = detect_leading_silence(clip, silence_threshold=SILENCE_THRESHOLD)
+    end = len(clip) - detect_leading_silence(clip.reverse(), silence_threshold=SILENCE_THRESHOLD)
+    speech = clip[start:end]
+    return speech.dBFS if len(speech) and speech.dBFS != float("-inf") else None
+
+
+def _trimmable(clip):
+    """How much of the start of clip is silence that can go (ms)."""
+    from pydub.silence import detect_leading_silence
+
+    return max(0, detect_leading_silence(clip, silence_threshold=SILENCE_THRESHOLD) - EDGE_KEPT)
+
 
 class VoiceSynthesizer:
     """Handles text-to-speech synthesis and audio file management."""
@@ -208,10 +267,11 @@ class VoiceSynthesizer:
         if cefr_level and cefr_level in ("A0", "A1", "A2"):
             speaking_rate = 0.9
 
+        # (voice, clip, seconds of silence after it); a silence line's voice is None
+        said = []
         for voice_type, text, silence_duration, slow in segments:
             if voice_type == "silence":
-                silence = AudioSegment.silent(duration=silence_duration * 1000)
-                audio_segments.append(silence)
+                said.append((None, None, silence_duration))
             else:
                 current_speech_segment += 1
                 if on_progress:
@@ -226,12 +286,13 @@ class VoiceSynthesizer:
                 audio_path = self.synthesize_segment(
                     text, voice_type, language_code, rate, teacher_language_code, variety=variety
                 )
-                audio_segment = AudioSegment.from_mp3(audio_path)
-                audio_segments.append(audio_segment)
+                said.append((voice_type, AudioSegment.from_mp3(audio_path), silence_duration))
 
-                if silence_duration > 0:
-                    silence = AudioSegment.silent(duration=silence_duration * 1000)
-                    audio_segments.append(silence)
+        for clip, silence_after in evened(said):
+            if clip is not None:
+                audio_segments.append(clip)
+            if silence_after > 0:
+                audio_segments.append(AudioSegment.silent(duration=silence_after * 1000))
 
         if audio_segments:
             combined_audio = audio_segments[0]
