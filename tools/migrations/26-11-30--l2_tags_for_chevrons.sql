@@ -5,8 +5,11 @@
 -- so the A0 scripts and challenges stored with chevrons are converted. On
 -- 30 Nov 2026: 19 A0 marked scripts and 9 challenges; no lesson above A0 and
 -- no expanded script had any. Only A0 rows: in a lesson above A0, « » are
--- quotation marks and stay. A data migration: run it right after the API
--- deploy (until then the code still reads «»).
+-- quotation marks and stay. A data migration: run it once both API
+-- containers run the new code (until then the old one can still write «»).
+-- Safe to run again.
+
+SET NAMES utf8mb4;
 
 UPDATE audio_lesson_dialogue
 SET marked_script = REPLACE(REPLACE(marked_script, '«', '<l2>'), '»', '</l2>')

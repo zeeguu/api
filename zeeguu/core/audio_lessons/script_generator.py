@@ -236,8 +236,9 @@ def generate_script_in_languages(
         mismatches = find_language_mismatches(
             # A learned-language word inside a Teacher line
             # (<l2>kaffe</l2>) is not the Teacher's language: the check must
-            # not read it
-            without_teacher_l2_spans(script),
+            # not read it. Only where the prompt asks for the tags: elsewhere
+            # a Teacher line in the learned language is a mismatch, tags or not.
+            without_teacher_l2_spans(script) if l2_tags else script,
             target_language, source_language, short_lines=short_lines,
         )
         if not mismatches:
