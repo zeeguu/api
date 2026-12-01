@@ -11,6 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from zeeguu.config import ZEEGUU_DATA_FOLDER
 from zeeguu.core.audio_lessons.lesson_builder import LessonBuilder
+from zeeguu.core.audio_lessons.lesson_script.expand import MarkupError
 from zeeguu.core.audio_lessons.script_generator import (
     MEANING_LESSON_PROMPT_VERSION,
     LessonNotCorrect,
@@ -348,6 +349,8 @@ class DailyLessonGenerator:
             ai_generator=_ai_generator_for(generated),
             variety=voice_variety,
         )
+        # As for a dialogue: the marked script it was expanded from (v7)
+        audio_lesson_meaning.marked_script = generated.marked
         db.session.add(audio_lesson_meaning)
         db.session.flush()  # Get the ID
 
@@ -688,12 +691,16 @@ class DailyLessonGenerator:
                             progress=progress,
                             voice_variety=voice_variety,
                         )
-                    except (LessonNotCorrect, NotAScript) as e:
+                    except (LessonNotCorrect, NotAScript, MarkupError) as e:
                         # A word we cannot teach correctly is left out, not the
                         # learner's whole lesson: on 2026-10-18 the check refused
                         # half of a 30-lesson sample, mostly for pairs that are
                         # wrong in our data (connu → experienced, dem → De wandeling).
-                        # Same for a word the model will not write a lesson for.
+                        # Same for a word the model will not write a lesson for,
+                        # and one whose script came back twice without its
+                        # [answer] markers: a format slip, so not recorded as a
+                        # refusal (generate_audio_lesson_meaning), and tried again
+                        # another day.
                         log(f"[generate_daily_lesson] Leaving out '{meaning.origin.content}': {e}")
                         refused.append(user_word)
                         if isinstance(e, LessonNotCorrect) and e.about_the_data:

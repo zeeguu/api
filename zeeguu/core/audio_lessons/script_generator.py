@@ -42,7 +42,7 @@ class GeneratedScript:
     # For a lesson written in two calls, the GeneratedScript of the call that
     # wrote its dialogue; None otherwise.
     dialogue: Optional["GeneratedScript"] = None
-    marked: Optional[str] = None  # an A0 script as the model wrote it, with markers (lesson_script)
+    marked: Optional[str] = None  # a script on a marked prompt as the model wrote it, with markers (lesson_script)
     reviewed: tuple = ()  # ids of the earlier lessons' challenges it reviews, in order (lesson_review.py)
     challenges: tuple = ()  # its own challenges, for later lessons to review (lesson_script.challenges)
 
@@ -270,8 +270,17 @@ CORRECTNESS_ATTEMPTS = 2
 # other meanings. "How" for Sådan was right in its headline ("this is how"), and
 # both the generator and the check read the bare gloss as the question word;
 # saying the meaning out loud fixed both (2026-10-18).
-MEANING_LESSON_PROMPT = "meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v6.txt"
+# v7 writes [answer] markers instead of pauses, as the dialogue prompts above
+# A0 do since v3: each answer gets the time its length needs, and the lesson
+# can be said at the learner's pace (lesson_tuning.shared_lesson_values).
+# Unlike them it keeps TeacherL2, which says the taught word.
+MEANING_LESSON_PROMPT = "meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v7.txt"
 MEANING_LESSON_PROMPT_VERSION = prompt_version_of(MEANING_LESSON_PROMPT)
+# The meaning prompts written with markers and expanded by code.
+MARKED_MEANING_PROMPTS = {MEANING_LESSON_PROMPT}
+# Fewer marked answers than this and the markers were left out: the prompt
+# asks for a challenge per dialogue line (at least 8) and 4 more.
+MIN_MARKED_MEANING_ANSWERS = 8
 
 
 class LessonNotCorrect(Exception):
@@ -383,6 +392,7 @@ def generate_lesson_script(
         ABOUT_THE_DATA,
         LessonToCheck,
     )
+    from zeeguu.core.audio_lessons.lesson_script.expand import MarkupError
 
     origin_lang_name = Language.LANGUAGE_NAMES.get(origin_language, origin_language)
     translation_lang_name = Language.LANGUAGE_NAMES.get(translation_language, translation_language)
@@ -399,19 +409,19 @@ def generate_lesson_script(
 
     log(f"Generating script for {origin_word} -> {translation_word}")
 
+    marked_prompt = generator_prompt_file in MARKED_MEANING_PROMPTS
     attempt_prompt = prompt
     pair_verdict, pair_asked = None, False  # asked at most once
     for attempt in range(1, CORRECTNESS_ATTEMPTS + 1):
         try:
-            # Use unified LLM service with automatic Anthropic -> DeepSeek fallback
-            script, model_name = generate_script_in_languages(
-                attempt_prompt,
-                target_language=origin_language,
-                source_language=translation_language,
-                context=f"meaning lesson '{origin_word}'",
+            script, model_name, marked = _meaning_script(
+                attempt_prompt, origin_word, origin_language, translation_language, marked_prompt
             )
         except NotAScript:
             # Kept as itself: the caller records it and leaves the word out
+            raise
+        except MarkupError:
+            # Kept as itself: the caller leaves the word out of this lesson
             raise
         except Exception as e:
             log(f"Failed to generate script for {origin_word}: {e}")
@@ -426,12 +436,14 @@ def generate_lesson_script(
             translation=translation_word,
             validated=None,
             context=context,
+            # The expanded script, as v6 wrote its scripts: the check reads
+            # what the learner hears, answers repeated, and no markers
             script=script,
         )
         problems = _blocking_problems(lesson)
         if not problems:
             log(f"Successfully generated script for {origin_word}")
-            return GeneratedScript(script, model_name, prompt_version_of(generator_prompt_file))
+            return GeneratedScript(script, model_name, prompt_version_of(generator_prompt_file), marked=marked)
 
         found = "; ".join(f"[{p['kind']}] {p['text'] or ''} {p['issue']}" for p in problems)
         log(f"[lesson check] '{origin_word}' attempt {attempt}/{CORRECTNESS_ATTEMPTS}: {found}")
@@ -449,6 +461,40 @@ def generate_lesson_script(
         problems,
         pair_verdict=pair_verdict,
     )
+
+
+def _meaning_script(prompt, origin_word, origin_language, translation_language, marked_prompt):
+    """
+    (script, model, marked) for a meaning lesson: the script that is said,
+    and for a marked prompt the marked one it was expanded from (else None).
+    A marked script that cannot be expanded gets one rewrite, with the reason,
+    apart from the correctness check's rewrite.
+    """
+    from zeeguu.core.audio_lessons.lesson_script.expand import MarkupError
+
+    attempt_prompt = prompt
+    for attempt in range(1, MARKUP_ATTEMPTS + 1):
+        script, model_name = generate_script_in_languages(
+            attempt_prompt,
+            target_language=origin_language,
+            source_language=translation_language,
+            context=f"meaning lesson '{origin_word}'",
+            # DeepSeek first from v7, as for dialogues above A0: on 20 prod
+            # meanings written twice with v7 it wrote 34/40 lessons, Sonnet 5.5
+            # 35/40 (zeeguu-experiments audio-lessons/2026-11-28-word-lesson-markers).
+            # Earlier prompts keep Anthropic first, which is what they were run with.
+            deepseek_first=marked_prompt,
+        )
+        if not marked_prompt:
+            return script, model_name, None
+        try:
+            marked, expanded = expanded_shared(script, MIN_MARKED_MEANING_ANSWERS)
+            return expanded, model_name, marked
+        except MarkupError as e:
+            log(f"[lesson markup] meaning lesson '{origin_word}' attempt {attempt}/{MARKUP_ATTEMPTS}: {e}")
+            if attempt == MARKUP_ATTEMPTS:
+                raise
+            attempt_prompt = prompt + _markup_note(e)
 
 
 def builds_on_history(cefr_level: str) -> bool:
@@ -601,6 +647,36 @@ def _tidied(script):
     return join_continuation_lines(kept)
 
 
+def expanded_shared(script, min_answers, tuning=None):
+    """
+    (marked, expanded) for a marked script above A0: the script tidied
+    (_tidied), as it is stored, and expanded at shared_lesson_values(tuning),
+    as it is said. Raises MarkupError when fewer than min_answers lines end
+    with [answer]: an answer without its marker is said once with a second
+    after it, no time to speak and no repetition. DeepSeek left the markers
+    out of 14 of 16 lessons in the eval
+    (zeeguu-experiments audio-lessons/2026-11-27-b1-answer-time).
+    """
+    from zeeguu.core.audio_lessons.lesson_script.expand import MarkupError, expand
+    from zeeguu.core.audio_lessons.lesson_tuning import shared_lesson_values
+
+    script = _tidied(script)
+    answers = len(re.findall(r"\[answer\]\s*$", _PAUSES.sub("", script), re.MULTILINE | re.IGNORECASE))
+    if answers < min_answers:
+        raise MarkupError(
+            f"only {answers} lines end with [answer]: the answer line of every "
+            "challenge ends with [answer]"
+        )
+    return script, expand(script, shared_lesson_values(tuning), chevrons=False)
+
+
+def _markup_note(error) -> str:
+    return (
+        f"\n\nYour previous attempt broke these rules: {error}. Write it again, "
+        "following the rules described above."
+    )
+
+
 def _write_dialogue_lesson(prompt, a0, *, origin_language, translation_language, suggestion,
                            max_tokens, short_lines, marked=False):
     """
@@ -619,7 +695,7 @@ def _write_dialogue_lesson(prompt, a0, *, origin_language, translation_language,
     from zeeguu.core.audio_lessons import lesson_review
     from zeeguu.core.audio_lessons.lesson_script.expand import MarkupError, expand_lines
     from zeeguu.core.audio_lessons.lesson_script.review import review_lines, said_line_count, with_review
-    from zeeguu.core.audio_lessons.lesson_tuning import lines_for, shared_lesson_values
+    from zeeguu.core.audio_lessons.lesson_tuning import lines_for
 
     attempt_prompt = prompt
     for attempt in range(1, MARKUP_ATTEMPTS + 1):
@@ -644,7 +720,8 @@ def _write_dialogue_lesson(prompt, a0, *, origin_language, translation_language,
             # cheaper: on 25 prod requests (9 learned, 6 teacher languages) blind
             # A/B judges split evenly and found as many errors in each
             # (zeeguu-experiments audio-lessons/2026-11-18-deepseek-dialogues).
-            # A0 lessons and meaning lessons were not part of that comparison.
+            # A0 lessons were not part of that comparison; meaning lessons had
+            # their own (_meaning_script).
             deepseek_first=not short_lines,
         )
 
@@ -661,31 +738,17 @@ def _write_dialogue_lesson(prompt, a0, *, origin_language, translation_language,
             return title, script, model_name, None, ()
         try:
             if a0 is None:
-                script = _tidied(script)
-                answers = len(re.findall(r"\[answer\]\s*$", _PAUSES.sub("", script), re.MULTILINE | re.IGNORECASE))
-                if answers < MIN_MARKED_ANSWERS:
-                    # An answer without its marker is said once with a second
-                    # after it: no time to speak, no repetition. DeepSeek left
-                    # the markers out of 14 of 16 lessons in the eval
-                    # (zeeguu-experiments audio-lessons/2026-11-27-b1-answer-time).
-                    raise MarkupError(
-                        f"only {answers} lines end with [answer]: the answer line of every "
-                        "challenge ends with [answer]"
-                    )
-                expanded_lines = expand_lines(script, shared_lesson_values(), chevrons=False)
+                script, expanded = expanded_shared(script, MIN_MARKED_ANSWERS)
             else:
                 values = a0["values"]
                 known = {word for lesson in a0["heard"] for word in lesson.words}
                 expanded_lines = expand_lines(script, values, a0["dialogue"], a0["learner"], known)
-            expanded = "\n".join(str(line) for line in expanded_lines).strip() + "\n"
+                expanded = "\n".join(str(line) for line in expanded_lines).strip() + "\n"
         except MarkupError as e:
             log(f"[lesson markup] '{suggestion}' attempt {attempt}/{MARKUP_ATTEMPTS}: {e}")
             if attempt == MARKUP_ATTEMPTS:
                 raise
-            attempt_prompt = prompt + (
-                f"\n\nYour previous attempt broke these rules: {e}. Write it again, "
-                "following the rules described above."
-            )
+            attempt_prompt = prompt + _markup_note(e)
             continue
 
         if a0 is None:
