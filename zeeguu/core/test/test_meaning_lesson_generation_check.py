@@ -65,7 +65,7 @@ def run(verdicts, context="Sådan bruger en ekspert mindre tid på sin telefon",
 def test_a_passing_script_is_kept_and_the_prompt_carries_the_sentence():
     result, prompts = run([[]])
     assert result.marked == marked(1)
-    assert result.prompt_version == "meaning_lesson-v7"
+    assert result.prompt_version == "meaning_lesson-v8"
     assert '"Sådan bruger en ekspert mindre tid på sin telefon"' in prompts[0]
 
 
@@ -144,6 +144,15 @@ def test_the_stored_script_is_the_expansion_and_the_check_reads_it():
     assert result.script.count("Man: Sådan 1. [3 seconds]") == 16
     assert "TeacherL2: Sådan [1 seconds]" in result.script
     assert run.judged_scripts == [result.script]
+
+
+def test_v8_quotes_in_l2_tags_said_in_pieces_and_checked_whole():
+    # Each voice says its piece; the check reads the sentence as written
+    script = lambda n: "Teacher: The most common way to say it is <l2>sådan</l2>, but not here.\n" + marked(n)
+    result, _ = run([[]], scripts=script)
+    assert "Teacher: The most common way to say it is [0 seconds]\nTeacherL2: sådan, [0 seconds]" in result.script
+    assert "Teacher: The most common way to say it is <l2>sådan</l2>, but not here. [1 seconds]" in run.judged_scripts[0]
+    assert "<l2>" not in result.script
 
 
 def test_a_script_without_its_markers_is_rewritten_before_it_is_checked():

@@ -275,10 +275,17 @@ CORRECTNESS_ATTEMPTS = 2
 # A0 do since v3: each answer gets the time its length needs, and the lesson
 # can be said at the learner's pace (lesson_tuning.shared_lesson_values).
 # Unlike them it keeps TeacherL2, which says the taught word.
-MEANING_LESSON_PROMPT = "meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v7.txt"
+# v8 has the Teacher quote learned-language words and names in <l2> tags, as
+# A0 lessons do (lesson_script.spoken_line), instead of a TeacherL2 line for
+# the taught word alone: the words in its notes ("the most common way to say
+# it is llover") were said by the Teacher's voice, 44 lines in 20 v7 lessons.
+MEANING_LESSON_PROMPT = "meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v8.txt"
 MEANING_LESSON_PROMPT_VERSION = prompt_version_of(MEANING_LESSON_PROMPT)
 # The meaning prompts written with markers and expanded by code.
-MARKED_MEANING_PROMPTS = {MEANING_LESSON_PROMPT}
+MARKED_MEANING_PROMPTS = {"meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v7.txt", MEANING_LESSON_PROMPT}
+# The meaning prompts that quote the learned language in <l2> tags, not on
+# TeacherL2 lines.
+L2_TAG_MEANING_PROMPTS = {MEANING_LESSON_PROMPT}
 # Fewer marked answers than this and the markers were left out: the prompt
 # asks for a challenge per dialogue line (at least 8) and 4 more.
 MIN_MARKED_MEANING_ANSWERS = 8
@@ -411,12 +418,13 @@ def generate_lesson_script(
     log(f"Generating script for {origin_word} -> {translation_word}")
 
     marked_prompt = generator_prompt_file in MARKED_MEANING_PROMPTS
+    l2_tags = generator_prompt_file in L2_TAG_MEANING_PROMPTS
     attempt_prompt = prompt
     pair_verdict, pair_asked = None, False  # asked at most once
     for attempt in range(1, CORRECTNESS_ATTEMPTS + 1):
         try:
             script, model_name, marked = _meaning_script(
-                attempt_prompt, origin_word, origin_language, translation_language, marked_prompt
+                attempt_prompt, origin_word, origin_language, translation_language, marked_prompt, l2_tags
             )
         except NotAScript:
             # Kept as itself: the caller records it and leaves the word out
@@ -438,8 +446,10 @@ def generate_lesson_script(
             validated=None,
             context=context,
             # The expanded script, as v6 wrote its scripts: the check reads
-            # what the learner hears, answers repeated, and no markers
-            script=script,
+            # what the learner hears, answers repeated, and no markers. A
+            # Teacher sentence with <l2> spans is one line, as it was written,
+            # not the pieces each voice says (read_as_written)
+            script=read_as_written(marked) if marked else script,
         )
         problems = _blocking_problems(lesson)
         if not problems:
@@ -464,7 +474,7 @@ def generate_lesson_script(
     )
 
 
-def _meaning_script(prompt, origin_word, origin_language, translation_language, marked_prompt):
+def _meaning_script(prompt, origin_word, origin_language, translation_language, marked_prompt, l2_tags=False):
     """
     (script, model, marked) for a meaning lesson: the script that is said,
     and for a marked prompt the marked one it was expanded from (else None).
@@ -485,6 +495,8 @@ def _meaning_script(prompt, origin_word, origin_language, translation_language, 
             # 35/40 (zeeguu-experiments audio-lessons/2026-11-28-word-lesson-markers).
             # Earlier prompts keep Anthropic first, which is what they were run with.
             deepseek_first=marked_prompt,
+            l2_tags=l2_tags,
+            teacher_l2=not l2_tags,
         )
         if not marked_prompt:
             return script, model_name, None
@@ -669,6 +681,20 @@ def expanded_shared(script, min_answers, tuning=None):
             "challenge ends with [answer]"
         )
     return script, expand(script, shared_lesson_values(tuning))
+
+
+def read_as_written(marked):
+    """
+    The script expanded at the default pace, as expanded_shared says it, but
+    each Teacher sentence with <l2> spans on one line with its tags, not in
+    the pieces each voice says (spoken_line.spoken_lines): for a reader, the
+    correctness check, that has to see the sentence whole.
+    """
+    from zeeguu.core.audio_lessons.lesson_script.expand import expand_lines
+    from zeeguu.core.audio_lessons.lesson_script.spoken_line import as_written
+    from zeeguu.core.audio_lessons.lesson_tuning import shared_lesson_values
+
+    return as_written(expand_lines(marked, shared_lesson_values()))
 
 
 def _markup_note(error) -> str:

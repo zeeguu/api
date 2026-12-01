@@ -70,7 +70,7 @@ The lesson is reused for every learner of this word, so they hear it away from t
 
 If Teacher lines state precisely what "{word}" means in this lesson, "{translation}" is only a short gloss of that meaning: judge every line against the stated meaning, and call the translation wrong only if the stated meaning is wrong for the original sentence.
 
-Voices: "Teacher" speaks {teacher_name}. The Teacher introduces the word, adds notes about it, and prompts the learner ("Say, ...", "Ask, ..."). "Man", "Woman" and "TeacherL2" speak {learned_name}. After each Teacher prompt, the {learned_name} line that follows is the answer the learner is expected to say.
+Voices: "Teacher" speaks {teacher_name}. The Teacher introduces the word, adds notes about it, and prompts the learner ("Say, ...", "Ask, ..."). "Man", "Woman" and "TeacherL2" speak {learned_name}, and so do the words in <l2> tags inside a Teacher line. After each Teacher prompt, the {learned_name} line that follows is the answer the learner is expected to say.
 
 The lesson, one numbered line per voice line:
 {numbered_script}
