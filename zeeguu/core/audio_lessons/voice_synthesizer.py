@@ -17,6 +17,7 @@ from zeeguu.core.audio_lessons.voice_config import (
     VOICE_CONFIG,
 )
 from zeeguu.core.audio_lessons.azure_voice_synthesizer import AzureVoiceSynthesizer
+from zeeguu.core.audio_lessons.clip_joining import SaidLine, ready_to_join
 from zeeguu.core.audio_lessons.script_parser import parse_script, unknown_speaker_labels
 from zeeguu.logging import log
 
@@ -208,10 +209,10 @@ class VoiceSynthesizer:
         if cefr_level and cefr_level in ("A0", "A1", "A2"):
             speaking_rate = 0.9
 
+        said = []
         for voice_type, text, silence_duration, slow in segments:
             if voice_type == "silence":
-                silence = AudioSegment.silent(duration=silence_duration * 1000)
-                audio_segments.append(silence)
+                said.append(SaidLine(None, None, None, silence_duration))
             else:
                 current_speech_segment += 1
                 if on_progress:
@@ -226,12 +227,13 @@ class VoiceSynthesizer:
                 audio_path = self.synthesize_segment(
                     text, voice_type, language_code, rate, teacher_language_code, variety=variety
                 )
-                audio_segment = AudioSegment.from_mp3(audio_path)
-                audio_segments.append(audio_segment)
+                said.append(SaidLine(voice_type, text, AudioSegment.from_mp3(audio_path), silence_duration))
 
-                if silence_duration > 0:
-                    silence = AudioSegment.silent(duration=silence_duration * 1000)
-                    audio_segments.append(silence)
+        for line in ready_to_join(said):
+            if line.clip is not None:
+                audio_segments.append(line.clip)
+            if line.pause_after > 0:
+                audio_segments.append(AudioSegment.silent(duration=line.pause_after * 1000))
 
         if audio_segments:
             combined_audio = audio_segments[0]
