@@ -94,9 +94,10 @@ def _move_answer_time(user, lesson, value):
     (UserPreference.AUDIO_LESSON_ANSWER_TIME) a step from the pace this
     lesson was said at, as length answers move the length: changing the
     answer on one lesson moves from the same place. The pace it was said
-    at: the learner's, for a shared dialogue said at it (dialogue_tuning), an A0
-    dialogue's (its tuning), the default for a shared dialogue said as
-    it is; for a lesson from before any of those, the current setting.
+    at: the learner's, for shared dialogues and word lessons said at it
+    (dialogue_tuning), an A0 dialogue's (its tuning), the default for a
+    shared dialogue or marked word lesson said as it is; for a lesson from
+    before any of those, the current setting.
     """
     pace = _level_said_at(lesson, "pace")
     if pace is None:
@@ -123,13 +124,24 @@ def _move_repetition(user, lesson, value):
 
 def _level_said_at(lesson, aspect):
     """The tuning level of `aspect` ("pace", "repetition") this lesson was
-    said with: the learner's, for a shared dialogue said at it (dialogue_tuning), an
-    A0 dialogue's (its tuning), the default for a shared dialogue said as
-    it is; None for a lesson from before any of those."""
+    said with: the learner's, for shared dialogues and word lessons said at
+    it (dialogue_tuning), an A0 dialogue's (its tuning), the default for a
+    shared dialogue or marked word lesson said as it is; None for a lesson
+    from before any of those."""
     if lesson.dialogue_tuning:
         return lesson.dialogue_tuning.get(aspect, 0)
     level = None
+    a0 = None  # looked up once, for the first marked word lesson
     for segment in lesson.segments:
+        meaning = segment.audio_lesson_meaning
+        if meaning is not None and meaning.marked_script:
+            if a0 is None:
+                a0 = lesson_tuning.learner_is_a0(lesson.user)
+        if meaning is not None and meaning.marked_script and not a0:
+            # A word lesson said as it is: the default. Not for an A0
+            # learner, whose settings count in steps word lessons do not have
+            # (_say_at_learners_pace): None, so they move from where they are
+            level = 0
         dialogue = segment.audio_lesson_dialogue
         if dialogue is None:
             continue

@@ -63,11 +63,12 @@ class DailyAudioLesson(db.Model):
     # are there without waiting when the lesson ends. NULL for other lessons.
     next_situations = Column(JSON, nullable=True)
 
-    # Lessons above A0 whose shared dialogue is said at the learner's own pace
-    # and repetition (lesson_tuning.LessonTuning, as a dict): its marked script
-    # expanded again for them, said straight into this lesson's audio
-    # (LessonBuilder.build_daily_lesson). NULL: the shared dialogue's audio as
-    # it is.
+    # Lessons above A0 whose shared dialogue or word lessons are said at the
+    # learner's own pace and repetition (lesson_tuning.LessonTuning, as a
+    # dict): their marked scripts expanded again for them, said straight into
+    # this lesson's audio (LessonBuilder.build_daily_lesson). NULL: the shared
+    # audio as it is. Named when only dialogues had it; a rename would break
+    # the side of a blue-green deploy still on old code.
     dialogue_tuning = Column(JSON, nullable=True)
 
     # NULL until the owner first generates a share link.
@@ -198,11 +199,14 @@ class DailyAudioLesson(db.Model):
     @property
     def takes_feedback(self):
         """Whether what the learner says about this lesson can change their next
-        ones: an A0 lesson, or one whose dialogue was written with markers, so
-        that code sets its pace and repetition (lesson_script)."""
+        ones: an A0 lesson, or one whose dialogue or word lessons were written
+        with markers, so that code sets their pace and repetition (lesson_script)."""
         return any(
-            s.audio_lesson_dialogue is not None
-            and (s.audio_lesson_dialogue.builds_on_history or s.audio_lesson_dialogue.marked_script)
+            (
+                s.audio_lesson_dialogue is not None
+                and (s.audio_lesson_dialogue.builds_on_history or s.audio_lesson_dialogue.marked_script)
+            )
+            or (s.audio_lesson_meaning is not None and s.audio_lesson_meaning.marked_script)
             for s in self.segments
         )
 

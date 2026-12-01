@@ -612,7 +612,7 @@ def _tuned(tuning, marked=MARKED_B1, monkeypatch=None):
     generator = object.__new__(generator_module.DailyLessonGenerator)
     monkeypatch.setattr(generator_module, "tuning_for", lambda user, language: tuning)
     lesson = SimpleNamespace(id=7, dialogue_tuning=None)
-    generator._say_at_learners_pace(None, lesson, SimpleNamespace(marked_script=marked, language=None))
+    generator._say_at_learners_pace(None, lesson, None, [SimpleNamespace(marked_script=marked)])
     return lesson.dialogue_tuning
 
 
@@ -684,6 +684,87 @@ def test_a_lesson_at_the_learners_pace_says_its_dialogue_into_the_lesson(tmp_pat
         "Man: Kan jeg få regningen? [4 seconds]",  # three times: "Too little" repetition
     ]
     assert lesson.dialogue_tuning == {"pace": -1, "repetition": -1, "length": 0}
+
+
+def _built_word_lessons(tmp_path, monkeypatch, say):
+    """Build a lesson of two marked word lessons at pace -1; returns (the
+    files the builder read, the scripts said, the lesson)."""
+    from types import SimpleNamespace
+
+    from zeeguu.core.audio_lessons import lesson_builder
+
+    read, said = [], []
+
+    class _Audio:
+        def __add__(self, other):
+            return self
+
+        def export(self, path, format):
+            return path
+
+    monkeypatch.setattr(lesson_builder, "AudioSegment", SimpleNamespace(
+        from_mp3=lambda path: read.append(path) or _Audio(), silent=lambda duration: _Audio(),
+    ))
+    monkeypatch.setattr("sentry_sdk.capture_exception", lambda e: None)
+    builder = object.__new__(lesson_builder.LessonBuilder)
+    builder.audio_dir = str(tmp_path)
+    builder.daily_lessons_dir = str(tmp_path / "daily_lessons")
+    (tmp_path / "daily_lessons").mkdir(exist_ok=True)
+    (tmp_path / "lessons").mkdir(exist_ok=True)
+    segments = []
+    for n, answer in ((1, "Hun er træt."), (2, "Han er sulten.")):
+        (tmp_path / f"lessons/meaning-{n}-en.mp3").write_bytes(b"")
+        meaning_lesson = SimpleNamespace(
+            audio_file_path=f"/audio/lessons/meaning-{n}-en.mp3",
+            marked_script=f"Teacher: Say that.\nWoman: {answer} [answer]",
+            meaning=SimpleNamespace(origin=SimpleNamespace(language=SimpleNamespace(code="da"))),
+            teacher_language=None, difficulty_level="B1",
+        )
+        segments.append(SimpleNamespace(
+            segment_type="meaning_lesson", audio_lesson_meaning=meaning_lesson, audio_lesson_dialogue=None,
+        ))
+    lesson = SimpleNamespace(id=7, user=None, segments=segments, dialogue_tuning={"pace": -1, "repetition": 0, "length": 0})
+
+    def say_script(script, **kwargs):
+        said.append((script, kwargs["language_code"], kwargs["teacher_language_code"]))
+        say(script)
+        return _Audio()
+
+    builder.build_daily_lesson(lesson, SimpleNamespace(say_script=say_script), variety=None)
+    return [p[len(str(tmp_path)) + 1:] for p in read], said, lesson
+
+
+def test_word_lessons_at_the_learners_pace_are_said_into_the_lesson(tmp_path, monkeypatch):
+    read, said, lesson = _built_word_lessons(tmp_path, monkeypatch, lambda script: None)
+    assert read == []
+    assert [(script.splitlines()[-1], language, teacher) for script, language, teacher in said] == [
+        ("Woman: Hun er træt. [4 seconds]", "da", "en"),  # no teacher language: English, as their audio
+        ("Woman: Han er sulten. [4 seconds]", "da", "en"),
+    ]
+    assert lesson.dialogue_tuning == {"pace": -1, "repetition": 0, "length": 0}
+
+
+def test_a_lesson_is_said_at_one_pace_when_one_word_lesson_cannot_be(tmp_path, monkeypatch):
+    def second_fails(script):
+        if "sulten" in script:
+            raise RuntimeError("TTS quota")
+
+    read, _, lesson = _built_word_lessons(tmp_path, monkeypatch, second_fails)
+    assert read == ["lessons/meaning-1-en.mp3", "lessons/meaning-2-en.mp3"]  # both shared
+    assert lesson.dialogue_tuning is None
+
+
+def test_marked_word_lessons_have_the_learners_tuning_recorded(monkeypatch):
+    from types import SimpleNamespace
+
+    from zeeguu.core.audio_lessons import daily_lesson_generator as generator_module
+
+    generator = object.__new__(generator_module.DailyLessonGenerator)
+    monkeypatch.setattr(generator_module, "tuning_for", lambda user, language: LessonTuning(pace=-1))
+    lesson = SimpleNamespace(id=7, dialogue_tuning=None)
+    parts = [SimpleNamespace(marked_script=MARKED_B1)]
+    generator._say_at_learners_pace(None, lesson, None, parts)
+    assert lesson.dialogue_tuning == {"pace": -1, "repetition": 0, "length": 0}
 
 
 def test_when_the_learners_pace_cannot_be_said_they_hear_the_shared_audio(tmp_path, monkeypatch):

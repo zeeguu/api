@@ -211,6 +211,52 @@ def test_a_marked_lesson_above_a0_takes_pace_repetition_and_situation_but_not_le
     assert _say(logged_in_client, lesson, "length", "shorter").status_code == 400
 
 
+def _word_lesson_for(email, marked):
+    """A Vocabulary lesson (no situation) of one word lesson."""
+    from zeeguu.core.model.audio_lesson_meaning import AudioLessonMeaning
+    from zeeguu.core.test.rules.meaning_rule import MeaningRule
+
+    user = User.find(email)
+    lesson = DailyAudioLesson(user=user, created_by="test", duration_seconds=300)
+    lesson.language = user.learned_language  # whose tuning the feedback reads
+    db.session.add(lesson)
+    word = AudioLessonMeaning(meaning=MeaningRule().meaning, script="Man: Hej.", difficulty_level="B1")
+    word.marked_script = marked
+    db.session.add(word)
+    db.session.add(DailyAudioLessonSegment(lesson, segment_type="meaning_lesson", audio_lesson_meaning=word))
+    db.session.commit()
+    return lesson.id
+
+
+def test_a_marked_word_lesson_takes_pace_and_repetition(logged_in_client):
+    lesson = _word_lesson_for(logged_in_client.email, marked="Teacher: Say hi.\nMan: Hej. [answer]")
+
+    assert DailyAudioLesson.query.get(lesson).takes_feedback
+    assert _say(logged_in_client, lesson, "pace", "slower").status_code == 200
+    assert _say(logged_in_client, lesson, "repetition", "more").status_code == 200
+    assert _say(logged_in_client, lesson, "length", "shorter").status_code == 400
+
+
+def test_an_a0_learners_word_lesson_moves_their_setting_from_where_it_is(logged_in_client):
+    # Played as it is (their steps are A0 ones): not moved from the default
+    user = User.find(logged_in_client.email)
+    UserPreference.set_audio_lesson_answer_time(db.session, user, 1)
+    db.session.commit()
+    lesson = _word_lesson_for(logged_in_client.email, marked="Teacher: Say hi.\nMan: Hej. [answer]")
+    from unittest.mock import patch
+
+    with patch("zeeguu.core.audio_lessons.lesson_tuning.learner_is_a0", lambda user: True):
+        assert _say(logged_in_client, lesson, "pace", "slower").status_code == 200
+    assert UserPreference.get_audio_lesson_answer_time(User.find(logged_in_client.email)) == 2  # from 0: 1
+
+
+def test_a_word_lesson_from_before_markers_takes_no_feedback(logged_in_client):
+    lesson = _word_lesson_for(logged_in_client.email, marked=None)
+
+    assert not DailyAudioLesson.query.get(lesson).takes_feedback
+    assert _say(logged_in_client, lesson, "pace", "slower").status_code == 400
+
+
 def test_lessons_per_situation(logged_in_client):
     _lesson_for(logged_in_client.email)
     _lesson_for(logged_in_client.email)

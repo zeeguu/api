@@ -550,17 +550,20 @@ class DailyLessonGenerator:
 
         return dialogue
 
-    def _say_at_learners_pace(self, user, daily_lesson, dialogue):
+    def _say_at_learners_pace(self, user, daily_lesson, language, parts):
         """
-        A shared dialogue above A0, to be said at the pace and repetition the
-        learner asked for: recorded on the lesson (dialogue_tuning), and
-        build_daily_lesson says its marked script expanded with it, straight
-        into the lesson's audio. A dialogue without a marked script, or a
-        learner whose tuning is the default, keeps the shared audio.
+        A lesson's shared parts above A0 (its dialogue, or its word lessons),
+        to be said at the pace and repetition the learner asked for: recorded
+        on the lesson (dialogue_tuning), and build_daily_lesson says their
+        marked scripts expanded with it, straight into the lesson's audio, all
+        at one pace. language: the lesson's learned language, as its parts
+        were written in (the learner may have switched since it was asked
+        for). Parts without a marked script, or a learner whose tuning is the
+        default, keep the shared audio.
         """
-        if not dialogue.marked_script:
+        if not any(part.marked_script for part in parts):
             return
-        tuning = tuning_for(user, dialogue.language)
+        tuning = tuning_for(user, language)
         if lesson_tuning.shared_lesson_values(tuning) == lesson_tuning.shared_lesson_values():
             return
         daily_lesson.dialogue_tuning = lesson_tuning.as_dict(tuning)
@@ -637,6 +640,7 @@ class DailyLessonGenerator:
 
             # Words the correctness check would not let us teach (auto mode only)
             refused = []
+            meaning_lessons = []  # the word lessons it plays (auto mode)
 
             # Branch: topic/situation → single dialogue; auto → per-word meaning lessons
             if canonical_suggestion and lesson_type in ("topic", "situation"):
@@ -670,7 +674,9 @@ class DailyLessonGenerator:
                         user, daily_lesson.language, canonical_suggestion, cefr_level
                     )
                 if not audio_lesson_dialogue.builds_on_history:
-                    self._say_at_learners_pace(user, daily_lesson, audio_lesson_dialogue)
+                    self._say_at_learners_pace(
+                        user, daily_lesson, audio_lesson_dialogue.language, [audio_lesson_dialogue]
+                    )
             else:
                 # Auto mode: generate individual meaning lessons per word
                 for idx, user_word in enumerate(selected_words):
@@ -719,10 +725,19 @@ class DailyLessonGenerator:
                             "word": meaning.origin.content,
                         }
 
+                    meaning_lessons.append(audio_lesson_meaning)
                     # Add segment to daily lesson
                     daily_lesson.add_meaning_segment(
                         audio_lesson_meaning=audio_lesson_meaning,
                         sequence_order=idx + 1 - len(refused),
+                    )
+
+                # Not for an A0 learner: their settings count in A0 steps,
+                # which word lessons (written at A1) do not have, so these
+                # play as they are (lesson_feedback._level_said_at)
+                if not lesson_tuning.learner_is_a0(user):
+                    self._say_at_learners_pace(
+                        user, daily_lesson, Language.find_or_create(origin_language), meaning_lessons
                     )
 
                 if refused and len(refused) == len(selected_words):

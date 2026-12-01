@@ -339,14 +339,22 @@ class LessonBuilder:
         try:
             values = lesson_tuning.shared_lesson_values(lesson_tuning.LessonTuning(**daily_lesson.dialogue_tuning))
             for idx, segment in enumerate(segments):
-                dialogue = segment.audio_lesson_dialogue if segment.segment_type == "dialogue_lesson" else None
-                if dialogue is None or not dialogue.marked_script:
+                if segment.segment_type == "dialogue_lesson" and segment.audio_lesson_dialogue:
+                    part = segment.audio_lesson_dialogue
+                    language = part.language
+                elif segment.segment_type == "meaning_lesson" and segment.audio_lesson_meaning:
+                    part = segment.audio_lesson_meaning
+                    language = part.meaning.origin.language
+                else:
+                    continue
+                if not part.marked_script:
                     continue
                 said[idx] = voice_synthesizer.say_script(
-                    expand(dialogue.marked_script, values, chevrons=False),
-                    language_code=dialogue.language.code,
-                    teacher_language_code=dialogue.teacher_language.code,
-                    cefr_level=dialogue.difficulty_level,
+                    expand(part.marked_script, values, chevrons=False),
+                    language_code=language.code,
+                    # as AudioLessonMeaning says its teacher lines without one
+                    teacher_language_code=part.teacher_language.code if part.teacher_language else "en",
+                    cefr_level=part.difficulty_level,
                     variety=variety,
                 )
         except Exception as e:
@@ -403,6 +411,9 @@ class LessonBuilder:
                     audio_segments.append(transition)
                     audio_segments.append(AudioSegment.silent(duration=1500))
 
+                if idx in at_learners_pace:
+                    audio_segments.append(at_learners_pace[idx])
+                    continue
                 # Use the individual meaning lesson audio
                 relative_path = segment.audio_lesson_meaning.audio_file_path
                 # Remove leading /audio/ since we're already in /$ZEEGUU_DATA_FOLDER/audio
