@@ -10,7 +10,7 @@ SSML to switch language within a sentence, so the switch is made in segments.
 import re
 from dataclasses import dataclass
 
-from zeeguu.core.audio_lessons.lesson_script.voices import TEACHER, TEACHER_L2, label
+from zeeguu.core.audio_lessons.lesson_script.voices import SILENCE, TEACHER, TEACHER_L2, label
 
 # One <l2>…</l2> span, with the punctuation right after it:
 # "<l2>kaffe</l2>. Say it." is "kaffe." then "Say it.", not "kaffe" then a
@@ -40,6 +40,9 @@ class SpokenLine:
     joined: bool = False  # a segment of a Teacher sentence that goes on in the next line
 
     def __str__(self):
+        if self.voice == SILENCE:
+            # a pause on a line of its own, as parse_script read it
+            return f"[{_seconds(self.pause)} seconds]"
         slow = " [slow]" if self.slow else ""
         return f"{label(self.voice)}: {self.text}{slow} [{_seconds(self.pause)} seconds]"
 

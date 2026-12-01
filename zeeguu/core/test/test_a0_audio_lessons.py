@@ -554,3 +554,10 @@ def test_an_a0_rewrite_asks_for_the_role_labels_not_man_and_woman():
     note = _correction_note([], "Danish", "English", ("Learner", "Other"), l2_tags=True)
     assert "The Learner and Other lines MUST be in Danish" in note and "<l2> tags" in note
     assert "Man: or Woman:" in _labels_note(["Mette"])
+
+
+def test_a_parsed_script_is_written_out_as_it_was():
+    from zeeguu.core.audio_lessons.script_parser import parse_script
+
+    script = "Teacher: Listen. [1 seconds]\n[3 seconds]\nWoman: Kaffe. [slow] [3 seconds]"
+    assert "\n".join(str(line) for line in parse_script(script)) == script
