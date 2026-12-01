@@ -106,3 +106,27 @@ def test_lines_with_a_pause_between_them_keep_their_silence():
 
     assert _lengths(out) == [1100, 1100]
     assert [line.pause_after for line in out] == [1, 2, 1]
+
+
+def test_a_voice_already_as_loud_as_the_teacher_is_left_alone_near_the_ceiling():
+    # A tone at -3.5 dBFS on average peaks at about -0.5: closer to full scale
+    # than the headroom, but it needs no change at all
+    near_ceiling = _clip(-3.5)
+    lines = [SaidLine("teacher", "Say", _clip(-3.5), 1), SaidLine("man", "Hej", near_ceiling, 1)]
+
+    assert ready_to_join(lines)[1].clip.max_dBFS == near_ceiling.max_dBFS
+
+
+def test_the_teachers_clips_stay_as_they_are():
+    lines = [SaidLine("teacher", "The word for coffee is", _clip(-22), 1), SaidLine("teacher", "in Danish.", _clip(-26), 1)]
+
+    assert [_loudness(line) for line in ready_to_join(lines)] == [-22, -26]
+
+
+def test_a_quoted_sentence_end_keeps_its_pause():
+    lines = [
+        SaidLine("teacher", 'He said "stop."', _clip(-20), 0),
+        SaidLine("teacherl2", "stop", _clip(-20), 1),
+    ]
+
+    assert _lengths(ready_to_join(lines)) == [1100, 1100]

@@ -34,6 +34,8 @@ HEADROOM = 1
 # What a piece ends with when it ends a sentence: the silence after it is
 # then the sentence's pause, not a break
 SENTENCE_END = (".", "!", "?", "…", ":", ";")
+# What can close a sentence after its full stop ('He said "stop."')
+CLOSING = "\"'”’»)]"
 
 
 @dataclass(frozen=True)
@@ -48,33 +50,39 @@ class SaidLine:
 
 
 def ready_to_join(lines):
-    """The lines, their clips evened out: as loud as the Teacher, and no
-    silence where the pieces of a sentence meet."""
-    lines = as_loud_as_the_teacher(lines)
-    return without_silence_inside_sentences(lines)
+    """The lines, their clips evened out: no silence where the pieces of a
+    sentence meet, and as loud as the Teacher. Cut first: a clip turned up or
+    down would have its silence measured wrong (its noise taken for speech,
+    or a soft first sound for silence)."""
+    lines = without_silence_inside_sentences(lines)
+    return as_loud_as_the_teacher(lines)
 
 
 # 1. Loudness
 
 
 def as_loud_as_the_teacher(lines):
-    """Every clip at the loudness of the Teacher's clips. A script with no
-    Teacher keeps its levels."""
+    """Every other voice's clips at the loudness of the Teacher's. The
+    Teacher's stay as they are: they are what the others are matched to. A
+    script with no Teacher keeps its levels."""
     target = teacher_loudness(lines)
     if target is None:
         return lines
-    return [replace(line, clip=at_loudness(line.clip, target)) if line.clip else line for line in lines]
+    return [
+        replace(line, clip=at_loudness(line.clip, target)) if line.clip and line.voice != TEACHER else line
+        for line in lines
+    ]
 
 
 def teacher_loudness(lines):
-    """How loud the Teacher speaks in these lines (dBFS), a long sentence
-    counting for more than a short piece; None without a Teacher."""
+    """How loud the Teacher speaks in these lines (dBFS): all the Teacher's
+    speech measured as one, so a long sentence counts for more than a short
+    piece; None without a Teacher."""
     speeches = [speech_in(line.clip) for line in lines if line.voice == TEACHER]
     speeches = [speech for speech in speeches if speech is not None]
     if not speeches:
         return None
-    total = sum(len(speech) for speech in speeches)
-    return sum(speech.dBFS * len(speech) for speech in speeches) / total
+    return sum(speeches[1:], speeches[0]).dBFS
 
 
 def at_loudness(clip, target):
@@ -87,9 +95,11 @@ def at_loudness(clip, target):
     # (-20 is quieter than -10). speech.dBFS is how loud the speech is on
     # average, clip.max_dBFS how loud its loudest moment is.
     wanted_change = target - speech.dBFS  # + to turn it up, - to turn it down
-    # Turned up past 0, the loudest moment would be cut off and crackle
-    room_below_ceiling = -clip.max_dBFS - HEADROOM
-    return clip.apply_gain(min(wanted_change, room_below_ceiling))
+    if wanted_change > 0:
+        # Turned up past 0, the loudest moment would be cut off and crackle
+        room_below_ceiling = max(0, -clip.max_dBFS - HEADROOM)
+        wanted_change = min(wanted_change, room_below_ceiling)
+    return clip.apply_gain(wanted_change)
 
 
 def speech_in(clip):
@@ -132,7 +142,7 @@ def runs_into(line, following):
         line.pause_after == 0
         and line.voice in TEACHERS
         and following.voice in TEACHERS
-        and not line.text.rstrip().endswith(SENTENCE_END)
+        and not line.text.rstrip().rstrip(CLOSING).endswith(SENTENCE_END)
     )
 
 
