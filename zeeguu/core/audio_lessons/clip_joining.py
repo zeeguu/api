@@ -22,6 +22,8 @@ from typing import Optional
 from pydub import AudioSegment
 from pydub.silence import detect_leading_silence
 
+from zeeguu.core.audio_lessons.lesson_script.voices import TEACHER, TEACHERS
+
 # Quieter than this counts as silence (dBFS)
 SILENCE_THRESHOLD = -50
 # How much silence a cut leaves, so a word is not cut into (ms)
@@ -29,8 +31,6 @@ SILENCE_KEPT = 40
 # How far below the loudest a clip can be (full scale) a clip turned up stops,
 # so it does not distort (dB)
 HEADROOM = 1
-# The voices a Teacher sentence's pieces are said in
-SENTENCE_VOICES = ("teacher", "teacherl2")
 # What a piece ends with when it ends a sentence: the silence after it is
 # then the sentence's pause, not a break
 SENTENCE_END = (".", "!", "?", "…", ":", ";")
@@ -69,7 +69,7 @@ def as_loud_as_the_teacher(lines):
 def teacher_loudness(lines):
     """How loud the Teacher speaks in these lines (dBFS), a long sentence
     counting for more than a short piece; None without a Teacher."""
-    speeches = [speech_in(line.clip) for line in lines if line.voice == "teacher"]
+    speeches = [speech_in(line.clip) for line in lines if line.voice == TEACHER]
     speeches = [speech for speech in speeches if speech is not None]
     if not speeches:
         return None
@@ -126,8 +126,8 @@ def runs_into(line, following):
     line does not end the sentence. Never between two speakers."""
     return (
         line.pause_after == 0
-        and line.voice in SENTENCE_VOICES
-        and following.voice in SENTENCE_VOICES
+        and line.voice in TEACHERS
+        and following.voice in TEACHERS
         and not line.text.rstrip().endswith(SENTENCE_END)
     )
 
