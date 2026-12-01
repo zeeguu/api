@@ -42,11 +42,10 @@ def test_a_slow_line_is_marked_and_the_marker_is_not_text():
     from zeeguu.core.audio_lessons.script_parser import parse_script
 
     script = "Woman: Kaffe. [slow] [3 seconds]\nWoman: Kaffe. [3 seconds]\n"
-    assert parse_script(script, with_speed=True) == [
+    assert [(line.voice, line.text, line.pause, line.slow) for line in parse_script(script)] == [
         ("woman", "Kaffe.", 3.0, True),
         ("woman", "Kaffe.", 3.0, False),
     ]
-    assert parse_script(script) == [("woman", "Kaffe.", 3.0), ("woman", "Kaffe.", 3.0)]
     assert target_language_words(script) == Counter({"kaffe": 2})
 
 
@@ -54,7 +53,7 @@ def test_a_slow_marker_on_its_own_line_slows_nobody():
     from zeeguu.core.audio_lessons.script_parser import parse_script
 
     script = "Teacher: Listen. [1 seconds]\n[slow]\nWoman: Kaffe. [3 seconds]\n"
-    assert parse_script(script, with_speed=True) == [
+    assert [(line.voice, line.text, line.pause, line.slow) for line in parse_script(script)] == [
         ("teacher", "Listen.", 1.0, False),
         ("woman", "Kaffe.", 3.0, False),
     ]
@@ -433,7 +432,7 @@ def test_slow_beside_a_standalone_pause_slows_nobody():
     from zeeguu.core.audio_lessons.script_parser import parse_script
 
     script = "Teacher: Listen. [1 seconds]\n[slow] [3 seconds]\nWoman: Kaffe. [3 seconds]\n"
-    assert parse_script(script, with_speed=True) == [
+    assert [(line.voice, line.text, line.pause, line.slow) for line in parse_script(script)] == [
         ("teacher", "Listen.", 1.0, False),
         ("silence", "", 3.0, False),
         ("woman", "Kaffe.", 3.0, False),
@@ -490,9 +489,8 @@ def test_a_dialogue_of_one_line_is_not_built_on(monkeypatch):
 def test_slow_variants_are_not_read_aloud():
     from zeeguu.core.audio_lessons.script_parser import parse_script
 
-    assert parse_script("Woman: Kaffe. [slowly] [3 seconds]", with_speed=True) == [
-        ("woman", "Kaffe.", 3.0, True)
-    ]
+    line, = parse_script("Woman: Kaffe. [slowly] [3 seconds]")
+    assert (line.voice, line.text, line.pause, line.slow) == ("woman", "Kaffe.", 3.0, True)
 
 
 def test_the_example_drills_the_learners_own_voice():

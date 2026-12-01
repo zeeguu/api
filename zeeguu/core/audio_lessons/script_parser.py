@@ -7,8 +7,10 @@ script (e.g. the language validator) don't pull in Google TTS and pydub.
 
 import re
 from dataclasses import dataclass
-from typing import List, Tuple
+from typing import List
 
+from zeeguu.core.audio_lessons.lesson_script.spoken_line import SpokenLine
+from zeeguu.core.audio_lessons.lesson_script.voices import PEOPLE, SILENCE
 from zeeguu.core.audio_lessons.voice_config import DEFAULT_SILENCE_SECONDS
 
 VOICE_LABELS = ("Teacher", "TeacherL2", "Man", "Woman")
@@ -105,17 +107,15 @@ def unknown_speaker_labels(script: str) -> List[str]:
     return labels
 
 
-def parse_script(script: str, with_speed: bool = False) -> List[Tuple]:
+def parse_script(script: str) -> List[SpokenLine]:
     """
-    Parse the script into individual voice segments.
+    The lines of a written-out script, as SpokenLines: who says what, slowly
+    or not, and the seconds of silence after it. A pause on a line of its own
+    ("[2 seconds]") is a SpokenLine of the voice SILENCE, with no text.
 
     A line may carry a [slow] marker: say it slower than the rest of the lesson
     (A0 lessons say each new word slowly once, so a beginner can hear its sounds).
     The marker is always stripped from the text.
-
-    Returns:
-        List of tuples: (voice_type, text, silence_after), or, with_speed,
-        (voice_type, text, silence_after, slow)
     """
     # First, join any continuation lines back to their parent
     script = join_continuation_lines(script)
@@ -134,7 +134,7 @@ def parse_script(script: str, with_speed: bool = False) -> List[Tuple]:
             )
             if duration_match:
                 duration = float(duration_match.group(1))
-                segments.append(("silence", "", duration, False) if with_speed else ("silence", "", duration))
+                segments.append(SpokenLine(SILENCE, "", duration))
             continue
 
         # Parse voice lines like "Teacher: Some text [2 seconds]"
@@ -155,10 +155,7 @@ def parse_script(script: str, with_speed: bool = False) -> List[Tuple]:
         slow = bool(_SLOW_MARKER.search(text))
         text = _SLOW_MARKER.sub("", text)
         text = _LESSON_MARKER.sub("", text).strip()
-        if with_speed:
-            segments.append((voice_type, text, silence_duration, slow))
-        else:
-            segments.append((voice_type, text, silence_duration))
+        segments.append(SpokenLine(voice_type, text, silence_duration, slow=slow))
 
     return segments
 
@@ -191,10 +188,10 @@ def dialogue_lines(script: str) -> List[DialogueLine]:
     if unknown_speaker_labels(_before_first_man_or_woman_line(script)):
         return []
     run = []
-    for voice, text, _ in parse_script(script):
-        if voice in ("man", "woman") and text.strip():
-            run.append(DialogueLine(voice.capitalize(), text.strip()))
-        elif voice in ("man", "woman", "silence"):
+    for line in parse_script(script):
+        if line.voice in PEOPLE and line.text.strip():
+            run.append(DialogueLine(line.voice.capitalize(), line.text.strip()))
+        elif line.voice in (*PEOPLE, SILENCE):
             # A line left empty once its markers are stripped ("Man: [2 seconds]")
             # says nothing: like a silence, not a break in the dialogue.
             continue
@@ -213,6 +210,6 @@ def _before_first_man_or_woman_line(script):
     lines = script.split("\n")
     for i, line in enumerate(lines):
         voice = _VOICE_LABEL_PATTERN.match(_unbold_label(line.strip()))
-        if voice and voice.group(1).lower() in ("man", "woman"):
+        if voice and voice.group(1).lower() in PEOPLE:
             return "\n".join(lines[:i])
     return script

@@ -19,11 +19,15 @@ from zeeguu.core.audio_lessons.voice_config import (
 )
 from zeeguu.core.audio_lessons.azure_voice_synthesizer import AzureVoiceSynthesizer
 from zeeguu.core.audio_lessons.clip_joining import SaidLine, ready_to_join, runs_into
+from zeeguu.core.audio_lessons.lesson_script.voices import PEOPLE, SILENCE, TEACHER, TEACHER_L2
 from zeeguu.core.audio_lessons.script_parser import parse_script, unknown_speaker_labels
 from zeeguu.logging import log
 
 # For lines marked [slow]: a new word said once slowly in an A0 lesson.
 SLOW_SPEAKING_RATE = 0.7
+
+# The voices that speak the learned language, said a bit slower below B1
+LEARNED_LANGUAGE_VOICES = (*PEOPLE, TEACHER_L2)
 
 # After a piece of a sentence, so the voice says its last word to the end
 # (synthesize_segment); cut again when the pieces are joined
@@ -80,16 +84,16 @@ class VoiceSynthesizer:
                 speaks the learner's own language, where a variety of the target
                 language means nothing.
         """
-        if voice_type == "teacherl2":
+        if voice_type == TEACHER_L2:
             # TeacherL2: same voice identity as teacher, but speaking the target language
             normalized_language = normalize_language_code(language_code, variety)
-            voice_id = get_voice_id(language_code, "teacher", variety)
+            voice_id = get_voice_id(language_code, TEACHER, variety)
             language = normalized_language
-        elif voice_type == "teacher":
+        elif voice_type == TEACHER:
             # If teacher_language is specified, use that language's teacher voice
             if teacher_language:
                 normalized_language = normalize_language_code(teacher_language)
-                voice_id = get_voice_id(teacher_language, "teacher")
+                voice_id = get_voice_id(teacher_language, TEACHER)
                 language = normalized_language
             else:
                 # Default to English teacher voice
@@ -218,10 +222,10 @@ class VoiceSynthesizer:
         labels = unknown_speaker_labels(script)
         if labels:
             raise ValueError(f"Script has lines labeled {labels}, which no voice says")
-        segments = parse_script(script, with_speed=True)
+        segments = parse_script(script)
         audio_segments = []
 
-        speech_segments = [s for s in segments if s[0] != "silence"]
+        speech_segments = [line for line in segments if line.voice != SILENCE]
         total_speech_segments = len(speech_segments)
         current_speech_segment = 0
 
@@ -231,36 +235,33 @@ class VoiceSynthesizer:
             speaking_rate = 0.9
 
         said = []
-        for index, (voice_type, text, silence_duration, slow) in enumerate(segments):
-            if voice_type == "silence":
-                said.append(SaidLine(None, None, None, silence_duration))
+        for index, line in enumerate(segments):
+            if line.voice == SILENCE:
+                said.append(SaidLine(line, None))
             else:
                 current_speech_segment += 1
                 if on_progress:
-                    on_progress(current_speech_segment, total_speech_segments, voice_type)
+                    on_progress(current_speech_segment, total_speech_segments, line.voice)
 
-                rate = speaking_rate if voice_type in ["man", "woman", "teacherl2"] else 1.0
-                if slow and voice_type in ["man", "woman", "teacherl2"]:
+                rate = speaking_rate if line.voice in LEARNED_LANGUAGE_VOICES else 1.0
+                if line.slow and line.voice in LEARNED_LANGUAGE_VOICES:
                     # A word said slowly so a beginner can hear its sounds: slowing
                     # the whole word keeps it natural, which saying it in syllables
                     # with TTS does not ("ka.ka. fee.fee").
                     rate = SLOW_SPEAKING_RATE
                 following = segments[index + 1] if index + 1 < len(segments) else None
-                mid_sentence = following is not None and runs_into(
-                    SaidLine(voice_type, text, None, silence_duration),
-                    SaidLine(following[0], following[1], None, following[2]),
-                )
+                mid_sentence = following is not None and runs_into(line, following)
                 audio_path = self.synthesize_segment(
-                    text, voice_type, language_code, rate, teacher_language_code,
+                    line.text, line.voice, language_code, rate, teacher_language_code,
                     variety=variety, mid_sentence=mid_sentence,
                 )
-                said.append(SaidLine(voice_type, text, AudioSegment.from_mp3(audio_path), silence_duration))
+                said.append(SaidLine(line, AudioSegment.from_mp3(audio_path)))
 
-        for line in ready_to_join(said):
-            if line.clip is not None:
-                audio_segments.append(line.clip)
-            if line.pause_after > 0:
-                audio_segments.append(AudioSegment.silent(duration=line.pause_after * 1000))
+        for each in ready_to_join(said):
+            if each.clip is not None:
+                audio_segments.append(each.clip)
+            if each.spoken.pause > 0:
+                audio_segments.append(AudioSegment.silent(duration=each.spoken.pause * 1000))
 
         if audio_segments:
             combined_audio = audio_segments[0]

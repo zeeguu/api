@@ -33,7 +33,7 @@ class SpokenLine:
     silence after it. Formatted as a script line only when the script is
     written out (str)."""
 
-    voice: str  # "teacher", "teacherl2", "man" or "woman"
+    voice: str  # one of voices.py: TEACHER, TEACHER_L2, MAN, WOMAN, or SILENCE (parse_script)
     text: str
     pause: float  # seconds of silence after it
     slow: bool = False  # said slowly, once, as a new word is

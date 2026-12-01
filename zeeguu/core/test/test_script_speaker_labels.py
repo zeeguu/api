@@ -41,7 +41,7 @@ def test_named_speakers_are_reported():
 
 
 def test_named_speakers_are_what_the_parser_drops():
-    spoken = [text for voice, text, _ in parse_script(NAMED_SPEAKERS) if text]
+    spoken = [line.text for line in parse_script(NAMED_SPEAKERS) if line.text]
     assert "Hej Sofie! Hvordan har du det?" not in spoken
 
 
@@ -62,7 +62,7 @@ def test_a_colon_inside_a_voice_line_is_not_a_speaker():
 def test_a_bold_voice_label_is_spoken_not_reported():
     script = "Teacher: Listen. [1 seconds]\n**Woman:** Hej! [1 seconds]\n**Man**: Hej! [1 seconds]"
     assert unknown_speaker_labels(script) == []
-    assert [voice for voice, _, _ in parse_script(script)] == ["teacher", "woman", "man"]
+    assert [line.voice for line in parse_script(script)] == ["teacher", "woman", "man"]
 
 
 def test_a_bold_name_label_is_reported_without_its_stars():
