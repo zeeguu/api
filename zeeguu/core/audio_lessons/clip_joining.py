@@ -1,0 +1,150 @@
+"""
+The clips of a script made ready to join into a lesson's audio.
+
+Each line of a script is voiced as its own clip by the TTS service, and the
+clips are then joined. Two things in them sound wrong when joined as they
+come (heard in the first v8 word lesson, 1 Dec 2026):
+
+1. The voices are not equally loud: the Danish voice was louder than the
+   English Teacher. So every clip is brought to the Teacher's loudness.
+
+2. Every clip has silence at its start and end. Between two lines that is
+   fine: it adds to the pause after a line. But a Teacher sentence with a
+   learned-language word in it is said in pieces ("The word for coffee is" +
+   "kaffe" + "in Danish.", see lesson_script.spoken_line.spoken_lines), and
+   there that silence is a break in the middle of the sentence. So where the
+   pieces of one sentence meet, it is cut.
+"""
+
+from dataclasses import dataclass, replace
+from typing import Optional
+
+from pydub import AudioSegment
+from pydub.silence import detect_leading_silence
+
+# Quieter than this counts as silence (dBFS)
+SILENCE_THRESHOLD = -50
+# How much silence a cut leaves, so a word is not cut into (ms)
+SILENCE_KEPT = 40
+# How far below the loudest a clip can be (full scale) a clip turned up stops,
+# so it does not distort (dB)
+HEADROOM = 1
+# The voices a Teacher sentence's pieces are said in
+SENTENCE_VOICES = ("teacher", "teacherl2")
+# What a piece ends with when it ends a sentence: the silence after it is
+# then the sentence's pause, not a break
+SENTENCE_END = (".", "!", "?", "…", ":", ";")
+
+
+@dataclass(frozen=True)
+class SaidLine:
+    """One line of a script, voiced: who says it and what, its clip, and the
+    seconds of silence after it. A silence line has no voice, text or clip."""
+
+    voice: Optional[str]
+    text: Optional[str]
+    clip: Optional[AudioSegment]
+    pause_after: float
+
+
+def ready_to_join(lines):
+    """The lines, their clips evened out: as loud as the Teacher, and no
+    silence where the pieces of a sentence meet."""
+    lines = as_loud_as_the_teacher(lines)
+    return without_silence_inside_sentences(lines)
+
+
+# 1. Loudness
+
+
+def as_loud_as_the_teacher(lines):
+    """Every clip at the loudness of the Teacher's clips. A script with no
+    Teacher keeps its levels."""
+    target = teacher_loudness(lines)
+    if target is None:
+        return lines
+    return [replace(line, clip=at_loudness(line.clip, target)) if line.clip else line for line in lines]
+
+
+def teacher_loudness(lines):
+    """How loud the Teacher speaks in these lines (dBFS), a long sentence
+    counting for more than a short piece; None without a Teacher."""
+    speeches = [speech_in(line.clip) for line in lines if line.voice == "teacher"]
+    speeches = [speech for speech in speeches if speech is not None]
+    if not speeches:
+        return None
+    total = sum(len(speech) for speech in speeches)
+    return sum(speech.dBFS * len(speech) for speech in speeches) / total
+
+
+def at_loudness(clip, target):
+    """clip turned up or down so its speech is target loud, but never turned
+    up so far that it distorts."""
+    speech = speech_in(clip)
+    if speech is None:
+        return clip
+    gain = target - speech.dBFS
+    most_without_distorting = -clip.max_dBFS - HEADROOM
+    return clip.apply_gain(min(gain, most_without_distorting))
+
+
+def speech_in(clip):
+    """The speech in clip, the silence at its start and end left out, so a
+    short word, which has as much silence around it as a long sentence, is
+    not measured as quiet. None for a clip that is all silence."""
+    start = silence_at_start(clip)
+    end = len(clip) - silence_at_end(clip)
+    speech = clip[start:end]
+    if len(speech) == 0 or speech.dBFS == float("-inf"):
+        return None
+    return speech
+
+
+# 2. Silence
+
+
+def without_silence_inside_sentences(lines):
+    """The lines, where one runs into the next, without the silence at the
+    end of the one and at the start of the other."""
+    out = []
+    for index, line in enumerate(lines):
+        before = lines[index - 1] if index > 0 else None
+        after = lines[index + 1] if index + 1 < len(lines) else None
+        clip = line.clip
+        if clip is not None:
+            if before is not None and runs_into(before, line):
+                clip = cut_silence_at_start(clip)
+            if after is not None and runs_into(line, after):
+                clip = cut_silence_at_end(clip)
+        out.append(replace(line, clip=clip))
+    return out
+
+
+def runs_into(line, following):
+    """Whether line and following are pieces of one Teacher sentence: no
+    pause between them, both said by the Teacher (in either language), and
+    line does not end the sentence. Never between two speakers."""
+    return (
+        line.pause_after == 0
+        and line.voice in SENTENCE_VOICES
+        and following.voice in SENTENCE_VOICES
+        and not line.text.rstrip().endswith(SENTENCE_END)
+    )
+
+
+def cut_silence_at_start(clip):
+    return clip[max(0, silence_at_start(clip) - SILENCE_KEPT):]
+
+
+def cut_silence_at_end(clip):
+    return clip[: len(clip) - max(0, silence_at_end(clip) - SILENCE_KEPT)]
+
+
+def silence_at_start(clip):
+    """How long clip is silent before the speech starts (ms)."""
+    return detect_leading_silence(clip, silence_threshold=SILENCE_THRESHOLD)
+
+
+def silence_at_end(clip):
+    """How long clip is silent after the speech ends (ms)."""
+    return detect_leading_silence(clip.reverse(), silence_threshold=SILENCE_THRESHOLD)
