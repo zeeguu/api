@@ -150,7 +150,7 @@ def lesson_dialogue_level(source_id):
     """The level the dialogue with this source was written at, as a text
     level (A1..C2: an A0 dialogue counts as A1, the lowest), or None."""
     text = LessonDialogueText.query.filter_by(source_id=source_id).one_or_none()
-    level = text.part.difficulty_level if text else None
+    level = text.part.difficulty_level if text and text.part else None
     return "A1" if level == "A0" else level
 
 

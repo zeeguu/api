@@ -243,3 +243,25 @@ def test_a_tap_in_a_word_lessons_dialogue_is_at_the_word_lessons_level(client):
     source_id = _read_all(client, lesson).json["dialogues"][0]["source_id"]
 
     assert lesson_dialogue_level(source_id) == "B1"
+
+
+def test_a_word_whose_dialogue_fails_does_not_cost_the_others(client, monkeypatch):
+    from zeeguu.api.endpoints import short_texts
+
+    lesson, words = _word_lesson(client.email, [WORD_SCRIPT, WORD_SCRIPT.replace("kaffe", "te")])
+    real = short_texts.tokenize_for_reader
+    calls = []
+
+    def first_fails(content, language):
+        calls.append(content)
+        if len(calls) == 1:
+            raise RuntimeError("Stanza down")
+        return real(content, language)
+
+    monkeypatch.setattr(short_texts, "tokenize_for_reader", first_fails)
+    monkeypatch.setattr("sentry_sdk.capture_exception", lambda e: None)
+
+    response = _read_all(client, lesson)
+
+    assert response.status_code == 200
+    assert [d["word"] for d in response.json["dialogues"]] == [words[1][0]]

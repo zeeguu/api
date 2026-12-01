@@ -547,12 +547,24 @@ def lesson_dialogues(lesson_id):
     dialogues = []
     for segment in lesson.segments if lesson else []:
         part = segment.audio_lesson_dialogue or segment.audio_lesson_meaning
-        dialogue = _readable_dialogue(user, part) if part else None
+        if not part:
+            continue
+        # One word whose dialogue cannot be made (the tokenizer down, say)
+        # does not cost the learner the others: each is kept as it is made.
+        try:
+            dialogue = _readable_dialogue(user, part)
+            db.session.commit()
+        except Exception as e:
+            from sentry_sdk import capture_exception
+
+            db.session.rollback()
+            log(f"Lesson {lesson_id}: the dialogue of {part!r} could not be read: {e}")
+            capture_exception(e)
+            continue
         if dialogue:
             dialogues.append(dialogue)
     if not dialogues:
         return json_result({"error": "No dialogue in this lesson"}), 404
-    db.session.commit()
     return json_result({"dialogues": dialogues})
 
 

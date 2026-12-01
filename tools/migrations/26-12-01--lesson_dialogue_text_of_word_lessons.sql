@@ -1,6 +1,9 @@
 -- A word (meaning) lesson's dialogue can be read too, as a dialogue lesson's
 -- can: each word of a Vocabulary lesson has a dialogue of its own. A
--- lesson_dialogue_text belongs to either a dialogue lesson or a word lesson.
+-- lesson_dialogue_text belongs to either a dialogue lesson or a word lesson:
+-- exactly one of audio_lesson_dialogue_id and audio_lesson_meaning_id is set
+-- (LessonDialogueText.find_or_create). Deleting the lesson deletes the text,
+-- not its Source, which the learners' bookmarks keep pointing at.
 
 ALTER TABLE lesson_dialogue_text
     MODIFY audio_lesson_dialogue_id INT NULL,
