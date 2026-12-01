@@ -103,6 +103,17 @@ def test_deletions_are_capped(logged_in_client, limiting_enabled):
     assert codes == [200, 200, 200, 429]
 
 
+def test_a_dev_account_can_delete_as_often_as_it_needs(logged_in_client, limiting_enabled):
+    User.find(logged_in_client.email).is_dev = True
+    db.session.commit()
+
+    codes = [
+        _delete(logged_in_client, _lesson_for(logged_in_client.email)).status_code
+        for _ in range(5)
+    ]
+    assert codes == [200] * 5
+
+
 def test_a_failed_delete_does_not_use_up_the_allowance(logged_in_client, limiting_enabled):
     for _ in range(5):
         assert _delete(logged_in_client, 999999).status_code == 404
