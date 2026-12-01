@@ -53,8 +53,7 @@ def _delete_lesson(lesson, user, data_folder):
 
     lesson_id = lesson.id
     try:
-        # Delete its audio files if they exist: the lesson's, and its own
-        # copy of its dialogue's (dialogue_tuning)
+        # Delete its audio files if they exist
         for relative in lesson.own_audio_file_paths:
             audio_path = data_folder + relative
             if os.path.exists(audio_path):

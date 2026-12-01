@@ -179,7 +179,16 @@ class VoiceSynthesizer:
         return cached_path
 
     def _synthesize_script_to_file(self, script, output_path, language_code, teacher_language_code, cefr_level=None, on_progress=None, *, variety):
-        """Shared logic: parse script, synthesize all segments, combine and export to output_path."""
+        """Shared logic: the script said (say_script), exported to output_path."""
+        self.say_script(
+            script, language_code, teacher_language_code, cefr_level, on_progress, variety=variety
+        ).export(output_path, format="mp3")
+        log(f"Generated audio: {output_path}")
+        return output_path
+
+    def say_script(self, script, language_code, teacher_language_code, cefr_level=None, on_progress=None, *, variety):
+        """The script said: parse it, synthesize its lines (the segment cache
+        has those voiced before), and join them with its silences, in memory."""
         # parse_script skips a line whose label no voice says. The generator
         # refuses such scripts, but every script reaches audio through here, so
         # here a lesson missing lines fails instead of playing (lesson 1396
@@ -230,10 +239,7 @@ class VoiceSynthesizer:
                 combined_audio += segment
         else:
             combined_audio = AudioSegment.silent(duration=1000)
-
-        combined_audio.export(output_path, format="mp3")
-        log(f"Generated audio: {output_path}")
-        return output_path
+        return combined_audio
 
     def generate_lesson_audio(self, audio_lesson_meaning_id, teacher_language_code, script, language_code, cefr_level=None, on_progress=None, *, variety):
         """Generate audio for a meaning lesson. Path is keyed on the AudioLessonMeaning row id so distinct rows (e.g. regenerated under a newer prompt) don't overwrite each other's file."""
@@ -244,14 +250,6 @@ class VoiceSynthesizer:
         """Generate audio for a dialogue lesson."""
         output_path = os.path.join(self.lessons_dir, f"dialogue-{dialogue_id}-{teacher_language_code}.mp3")
         return self._synthesize_script_to_file(script, output_path, language_code, teacher_language_code, cefr_level, on_progress, variety=variety)
-
-    def generate_own_dialogue_audio(self, daily_lesson, script, language_code, teacher_language_code, cefr_level=None, *, variety):
-        """Audio of a shared dialogue said for one learner (DailyAudioLesson.dialogue_tuning).
-        Its lines are in the segment cache from when the dialogue was voiced,
-        so this mostly joins them with other silences."""
-        output_path = self.audio_dir + daily_lesson.own_dialogue_audio_path[len("/audio"):]
-        os.makedirs(os.path.dirname(output_path), exist_ok=True)
-        return self._synthesize_script_to_file(script, output_path, language_code, teacher_language_code, cefr_level, variety=variety)
 
     def get_audio_duration(self, audio_path: str) -> int:
         """Get the duration of an audio file in seconds."""

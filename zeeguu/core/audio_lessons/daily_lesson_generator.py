@@ -547,39 +547,18 @@ class DailyLessonGenerator:
 
         return dialogue
 
-    def _say_at_learners_pace(self, user, daily_lesson, dialogue, voice_variety):
+    def _say_at_learners_pace(self, user, daily_lesson, dialogue):
         """
-        A shared dialogue above A0, said at the pace and repetition the learner
-        asked for: its marked script expanded again with their tuning, into
-        audio of this lesson's own. The model is not asked again, and the
-        lines are already voiced (the segment cache), so this is mostly joining
-        audio. A dialogue without a marked script, or a learner whose tuning
-        is the default, keeps the shared audio, and so does one whose own
-        audio cannot be made: the default pace rather than no lesson.
+        A shared dialogue above A0, to be said at the pace and repetition the
+        learner asked for: recorded on the lesson (dialogue_tuning), and
+        build_daily_lesson says its marked script expanded with it, straight
+        into the lesson's audio. A dialogue without a marked script, or a
+        learner whose tuning is the default, keeps the shared audio.
         """
-        from zeeguu.core.audio_lessons.lesson_script.expand import expand
-
         if not dialogue.marked_script:
             return
         tuning = tuning_for(user, dialogue.language)
-        values = lesson_tuning.shared_lesson_values(tuning)
-        if values == lesson_tuning.shared_lesson_values():
-            return
-        db.session.flush()  # the lesson's id names its audio
-        try:
-            self.voice_synthesizer.generate_own_dialogue_audio(
-                daily_lesson,
-                expand(dialogue.marked_script, values, chevrons=False),
-                language_code=dialogue.language.code,
-                teacher_language_code=dialogue.teacher_language.code,
-                cefr_level=dialogue.difficulty_level,
-                variety=voice_variety,
-            )
-        except Exception as e:
-            from sentry_sdk import capture_exception
-
-            log(f"[_say_at_learners_pace] lesson {daily_lesson.id}: shared audio instead: {e}")
-            capture_exception(e)
+        if lesson_tuning.shared_lesson_values(tuning) == lesson_tuning.shared_lesson_values():
             return
         daily_lesson.dialogue_tuning = lesson_tuning.as_dict(tuning)
 
@@ -688,7 +667,7 @@ class DailyLessonGenerator:
                         user, daily_lesson.language, canonical_suggestion, cefr_level
                     )
                 if not audio_lesson_dialogue.builds_on_history:
-                    self._say_at_learners_pace(user, daily_lesson, audio_lesson_dialogue, voice_variety)
+                    self._say_at_learners_pace(user, daily_lesson, audio_lesson_dialogue)
             else:
                 # Auto mode: generate individual meaning lessons per word
                 for idx, user_word in enumerate(selected_words):

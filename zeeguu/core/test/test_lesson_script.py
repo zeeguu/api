@@ -598,54 +598,40 @@ def test_a_marked_lesson_above_a0_without_its_answer_markers_is_rewritten_then_r
     assert "[answer]" in model.call_args_list[-1].args[0]  # the rewrite is told why
 
 
-# A shared lesson said at one learner's pace (DailyLessonGenerator._say_at_learners_pace)
+# A shared lesson said at one learner's pace: DailyLessonGenerator records the
+# tuning (_say_at_learners_pace), LessonBuilder says it into the lesson's audio
 
 MARKED_B1 = "Teacher: Ask for the bill.\nMan: Kan jeg få regningen? [answer]"
 
 
-def _said_at_pace(tuning, marked=MARKED_B1, monkeypatch=None):
+def _tuned(tuning, marked=MARKED_B1, monkeypatch=None):
     from types import SimpleNamespace
 
     from zeeguu.core.audio_lessons import daily_lesson_generator as generator_module
 
-    made = []
     generator = object.__new__(generator_module.DailyLessonGenerator)
-    generator._voice_synthesizer = SimpleNamespace(
-        generate_own_dialogue_audio=lambda lesson, script, **kwargs: made.append(script)
-    )
     monkeypatch.setattr(generator_module, "tuning_for", lambda user, language: tuning)
-    monkeypatch.setattr(generator_module, "db", SimpleNamespace(session=SimpleNamespace(flush=lambda: None)))
     lesson = SimpleNamespace(id=7, dialogue_tuning=None)
-    dialogue = SimpleNamespace(
-        marked_script=marked, language=SimpleNamespace(code="da"),
-        teacher_language=SimpleNamespace(code="en"), difficulty_level="B1",
-    )
-    generator._say_at_learners_pace(None, lesson, dialogue, None)
-    return lesson, made
+    generator._say_at_learners_pace(None, lesson, SimpleNamespace(marked_script=marked, language=None))
+    return lesson.dialogue_tuning
 
 
 def test_a_learner_with_the_default_tuning_hears_the_shared_audio(monkeypatch):
-    lesson, made = _said_at_pace(LessonTuning(), monkeypatch=monkeypatch)
-    assert made == [] and lesson.dialogue_tuning is None
+    assert _tuned(LessonTuning(), monkeypatch=monkeypatch) is None
 
 
 def test_a_dialogue_without_markers_cannot_be_said_at_another_pace(monkeypatch):
-    lesson, made = _said_at_pace(LessonTuning(pace=-1), marked=None, monkeypatch=monkeypatch)
-    assert made == [] and lesson.dialogue_tuning is None
+    assert _tuned(LessonTuning(pace=-1), marked=None, monkeypatch=monkeypatch) is None
 
 
-def test_a_learner_who_asked_for_slower_and_more_gets_their_own_audio(monkeypatch):
-    lesson, made = _said_at_pace(LessonTuning(pace=-1, repetition=-1), monkeypatch=monkeypatch)
-    assert made[0].splitlines() == [
-        "Teacher: Ask for the bill. [8 seconds]",  # 1.2 x (2 + 4.8) s: pace -1 is 6 s against 5
-        "Man: Kan jeg få regningen? [4 seconds]",
-        "Man: Kan jeg få regningen? [4 seconds]",
-        "Man: Kan jeg få regningen? [4 seconds]",  # three times: "Too little" repetition
-    ]
-    assert lesson.dialogue_tuning == {"pace": -1, "repetition": -1, "length": 0}
+def test_a_learner_who_asked_for_slower_and_more_has_it_recorded(monkeypatch):
+    tuning = _tuned(LessonTuning(pace=-1, repetition=-1), monkeypatch=monkeypatch)
+    assert tuning == {"pace": -1, "repetition": -1, "length": 0}
 
 
-def test_the_daily_lesson_plays_its_own_dialogue_audio_when_it_has_one(tmp_path, monkeypatch):
+def _built(tmp_path, monkeypatch, tuning, say):
+    """Build a one-dialogue lesson; returns (the files the builder read, the
+    lesson). say: the fake voice synthesizer's say_script."""
     from types import SimpleNamespace
 
     from zeeguu.core.audio_lessons import lesson_builder
@@ -663,23 +649,50 @@ def test_the_daily_lesson_plays_its_own_dialogue_audio_when_it_has_one(tmp_path,
     monkeypatch.setattr(lesson_builder, "AudioSegment", SimpleNamespace(
         from_mp3=lambda path: read.append(path) or _Audio(), silent=lambda duration: _Audio(),
     ))
+    monkeypatch.setattr("sentry_sdk.capture_exception", lambda e: None)
     builder = object.__new__(lesson_builder.LessonBuilder)
     builder.audio_dir = str(tmp_path)
     builder.daily_lessons_dir = str(tmp_path / "daily_lessons")
-    for path in ("lessons/dialogue-3-en.mp3", "daily_lessons/7-dialogue.mp3"):
-        (tmp_path / path).parent.mkdir(exist_ok=True)
-        (tmp_path / path).write_bytes(b"")
-    dialogue = SimpleNamespace(audio_file_path="/audio/lessons/dialogue-3-en.mp3")
+    (tmp_path / "daily_lessons").mkdir(exist_ok=True)
+    (tmp_path / "lessons").mkdir(exist_ok=True)
+    (tmp_path / "lessons/dialogue-3-en.mp3").write_bytes(b"")
+    dialogue = SimpleNamespace(
+        audio_file_path="/audio/lessons/dialogue-3-en.mp3", marked_script=MARKED_B1,
+        language=SimpleNamespace(code="da"), teacher_language=SimpleNamespace(code="en"),
+        difficulty_level="B1",
+    )
     segment = SimpleNamespace(segment_type="dialogue_lesson", audio_lesson_dialogue=dialogue, audio_lesson_meaning=None)
+    lesson = SimpleNamespace(id=7, user=None, segments=[segment], dialogue_tuning=tuning)
+    builder.build_daily_lesson(lesson, SimpleNamespace(say_script=lambda script, **kw: say(script) or _Audio()), variety=None)
+    return [p[len(str(tmp_path)) + 1:] for p in read], lesson
 
-    for tuning, played in ((None, "lessons/dialogue-3-en.mp3"), ({"pace": -1}, "daily_lessons/7-dialogue.mp3")):
-        read.clear()
-        lesson = SimpleNamespace(
-            id=7, user=None, segments=[segment], dialogue_tuning=tuning,
-            own_dialogue_audio_path="/audio/daily_lessons/7-dialogue.mp3",
-        )
-        builder.build_daily_lesson(lesson, None, variety=None)
-        assert read == [str(tmp_path / played)]
+
+def test_a_lesson_at_the_default_pace_plays_the_shared_dialogue_audio(tmp_path, monkeypatch):
+    said = []
+    read, _ = _built(tmp_path, monkeypatch, None, said.append)
+    assert read == ["lessons/dialogue-3-en.mp3"] and said == []
+
+
+def test_a_lesson_at_the_learners_pace_says_its_dialogue_into_the_lesson(tmp_path, monkeypatch):
+    said = []
+    read, lesson = _built(tmp_path, monkeypatch, {"pace": -1, "repetition": -1, "length": 0}, said.append)
+    assert read == []  # no file: said in memory, straight into the lesson
+    assert said[0].splitlines() == [
+        "Teacher: Ask for the bill. [8 seconds]",  # 1.2 x (2 + 4.8) s: pace -1 is 6 s against 5
+        "Man: Kan jeg få regningen? [4 seconds]",
+        "Man: Kan jeg få regningen? [4 seconds]",
+        "Man: Kan jeg få regningen? [4 seconds]",  # three times: "Too little" repetition
+    ]
+    assert lesson.dialogue_tuning == {"pace": -1, "repetition": -1, "length": 0}
+
+
+def test_when_the_learners_pace_cannot_be_said_they_hear_the_shared_audio(tmp_path, monkeypatch):
+    def tts_down(script):
+        raise RuntimeError("TTS quota")
+
+    read, lesson = _built(tmp_path, monkeypatch, {"pace": -1, "repetition": 0, "length": 0}, tts_down)
+    assert read == ["lessons/dialogue-3-en.mp3"]
+    assert lesson.dialogue_tuning is None  # the feedback reads the pace it was said at
 
 def test_a_dialogue_above_a0_is_not_told_about_teacher_l2_but_a_word_lesson_is():
     from unittest.mock import patch
@@ -738,25 +751,3 @@ def test_above_a0_what_v2_scripts_were_forgiven_is_forgiven():
         "Man: En kaffe, tak. [3 seconds]",
     ]
     assert "---" not in marked and "**" not in marked
-
-
-def test_when_the_learners_own_audio_fails_they_hear_the_shared_audio(monkeypatch):
-    from types import SimpleNamespace
-
-    from zeeguu.core.audio_lessons import daily_lesson_generator as generator_module
-
-    def tts_down(*args, **kwargs):
-        raise RuntimeError("TTS quota")
-
-    generator = object.__new__(generator_module.DailyLessonGenerator)
-    generator._voice_synthesizer = SimpleNamespace(generate_own_dialogue_audio=tts_down)
-    monkeypatch.setattr(generator_module, "tuning_for", lambda user, language: LessonTuning(pace=-1))
-    monkeypatch.setattr(generator_module, "db", SimpleNamespace(session=SimpleNamespace(flush=lambda: None)))
-    monkeypatch.setattr("sentry_sdk.capture_exception", lambda e: None)
-    lesson = SimpleNamespace(id=7, dialogue_tuning=None)
-    dialogue = SimpleNamespace(
-        marked_script=MARKED_B1, language=SimpleNamespace(code="da"),
-        teacher_language=SimpleNamespace(code="en"), difficulty_level="B1",
-    )
-    generator._say_at_learners_pace(None, lesson, dialogue, None)
-    assert lesson.dialogue_tuning is None  # build_daily_lesson plays the shared audio
