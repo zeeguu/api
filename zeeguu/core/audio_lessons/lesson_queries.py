@@ -154,38 +154,10 @@ def format_lesson_response(lesson, data_folder=None):
     }
 
 
-def next_lesson_words(user, language):
-    """[{origin, translation}]: the words the next Vocabulary lesson would teach,
-    selected as it will select them (the learner's word count and priority).
-    A preview: practice before the lesson is made can change what is selected.
-    Only reads; [] when it cannot be told."""
-    from zeeguu.core.audio_lessons.word_selector import select_words_for_audio_lesson
-    from zeeguu.core.model.user_preference import UserPreference
-
-    try:
-        words = select_words_for_audio_lesson(
-            user,
-            UserPreference.get_audio_lesson_words(user),
-            language=language,
-            log_enabled=False,
-            priority=UserPreference.get_audio_lesson_word_priority(user),
-        )
-        return [
-            {"origin": w.meaning.origin.content, "translation": w.meaning.translation.content}
-            for w in words
-        ]
-    except Exception as e:
-        # A preview: never worth the today's-lesson response
-        log(f"[next_lesson_words] could not preview for user {user.id}: {e}")
-        return []
-
-
 def subscription_fields(user, timezone_offset, has_lesson_today, is_paused, language=None):
     """Daily-subscription state for the Today UI, layered on top of #643's
     engagement `paused` flag: whether the learner is subscribed/off, and the
-    next lesson's date (None when off or paused waiting for engagement). For
-    Vocabulary daily lessons, also the words the next one would teach
-    (next_lesson_words), so the Listen page can say which.
+    next lesson's date (None when off or paused waiting for engagement).
 
     `language` is the language to look up; defaults to user.learned_language."""
     if language is None:
@@ -193,19 +165,13 @@ def subscription_fields(user, timezone_offset, has_lesson_today, is_paused, lang
     sub = DailyAudioSubscription.find(user, language)
     if sub is None:
         return {"subscription_status": "not_subscribed", "next_lesson_date": None}
-    words = (
-        {"next_lesson_words": next_lesson_words(user, language)}
-        if sub.lesson_type == "three_words_lesson"
-        else {}
-    )
     if not sub.enabled:
-        return {"subscription_status": "off", "next_lesson_date": None, **words}
+        return {"subscription_status": "off", "next_lesson_date": None}
     today_local = datetime.now(timezone(timedelta(minutes=timezone_offset))).date()
     next_date = sub.next_lesson_date(today_local, has_lesson_today, is_paused)
     return {
         "subscription_status": "active",
         "next_lesson_date": next_date.isoformat() if next_date else None,
-        **words,
     }
 
 

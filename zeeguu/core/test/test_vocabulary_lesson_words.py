@@ -220,36 +220,3 @@ class VocabularyLessonWordsTest(ModelTestMixIn, TestCase):
     def test_when_every_word_is_refused_there_is_no_lesson(self):
         result = self._generate(self.words[:2], [], words_wanted=2, refuse=set(self.words[:2]))
         assert "error" in result
-
-    # The Listen page says which words come next
-
-    def _subscribe(self, lesson_type):
-        from zeeguu.core.model.daily_audio_subscription import DailyAudioSubscription
-
-        session.add(DailyAudioSubscription(self.user, self.language, lesson_type, None))
-        session.commit()
-
-    def test_vocabulary_daily_lessons_say_their_next_words(self):
-        from zeeguu.core.audio_lessons.lesson_queries import subscription_fields
-
-        self._subscribe("three_words_lesson")
-        fields = subscription_fields(self.user, 0, False, False, language=self.language)
-        words = fields["next_lesson_words"]
-        assert len(words) == 3
-        origins = {w.meaning.origin.content for w in self.words}
-        assert {w["origin"] for w in words} <= origins
-        assert all(w["translation"] for w in words)
-
-    def test_the_preview_follows_the_word_count(self):
-        from zeeguu.core.audio_lessons.lesson_queries import subscription_fields
-
-        self._subscribe("three_words_lesson")
-        session.add(UserPreference(self.user, UserPreference.AUDIO_LESSON_WORDS, "2"))
-        session.commit()
-        assert len(subscription_fields(self.user, 0, False, False, language=self.language)["next_lesson_words"]) == 2
-
-    def test_other_daily_lessons_have_no_next_words(self):
-        from zeeguu.core.audio_lessons.lesson_queries import subscription_fields
-
-        self._subscribe("topic")
-        assert "next_lesson_words" not in subscription_fields(self.user, 0, False, False, language=self.language)
