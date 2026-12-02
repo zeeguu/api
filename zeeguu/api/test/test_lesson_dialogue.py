@@ -265,3 +265,9 @@ def test_a_word_whose_dialogue_fails_does_not_cost_the_others(client, monkeypatc
 
     assert response.status_code == 200
     assert [d["word"] for d in response.json["dialogues"]] == [words[1][0]]
+
+
+def test_a_vocabulary_lessons_title_says_what_its_words_mean(client):
+    lesson_id, words = _word_lesson(client.email, [WORD_SCRIPT, WORD_SCRIPT])
+    title = db.session.get(DailyAudioLesson, lesson_id).display_title()
+    assert title == ", ".join(f"{word} ({translation})" for word, translation in words)
