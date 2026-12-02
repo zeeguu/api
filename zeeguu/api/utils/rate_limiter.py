@@ -40,12 +40,19 @@ class Limit:
            that did something is the costly one.
     dev_exempt: is_dev accounts are not counted, for a limit that only keeps
            learners from spending too much and gets in the way of testing.
+    anon_rate: optional tighter flask-limiter rate string enforced for
+           anonymous (guest) accounts on key="user" endpoints. Use "0 per day"
+           for actions that require creating a free account first.
+    label: short human-readable noun phrase for the limited action (e.g.
+           "article simplifications"), used to build clear 429 messages.
     """
 
     rate: str
     key: str = "ip"
     count: str = "all"
     dev_exempt: bool = False
+    anon_rate: str | None = None
+    label: str | None = None
 
     def __post_init__(self):
         # A misspelt count would fall through to charging every request, which
@@ -166,7 +173,14 @@ RATE_LIMITS = {
     # validates it - so this is the one creation path with no second line of
     # defence, and its ceiling is the whole of it. Anonymous accounts also need
     # no email, which makes them the cheapest thing to mass-create.
-    "endpoints.add_anon_user": Limit("200 per hour"),
+    #
+    # Two layers: a site-wide daily circuit breaker (immune to Tor / rotating
+    # proxies; past 500/day, web visitors seamlessly fall back to email signup)
+    # plus a per-IP ceiling generous enough for a classroom behind one NAT.
+    "endpoints.add_anon_user": (
+        Limit("500 per day", key="global", count="successes", label="guest sign-ups"),
+        Limit("50 per hour;100 per day", key="ip", label="guest sign-ups"),
+    ),
 
     # User search accepts a full email address as a search key. One lookup can
     # only confirm an address the searcher already typed, but without a ceiling
@@ -185,8 +199,18 @@ RATE_LIMITS = {
     # learner reads a handful of messages a day, so this only stops a script.
     # Keeping a short text: each new one is a Stanza call and up to
     # MAX_SHORT_TEXT_CHARS stored. A learner brings a few a day.
-    "endpoints.short_text_add": Limit("30 per minute;300 per day", key="user"),
-    "endpoints.short_text_translate": Limit("30 per minute;300 per day", key="user"),
+    "endpoints.short_text_add": Limit(
+        "30 per minute;300 per day",
+        key="user",
+        anon_rate="5 per day",
+        label="saving short texts",
+    ),
+    "endpoints.short_text_translate": Limit(
+        "30 per minute;300 per day",
+        key="user",
+        anon_rate="10 per day",
+        label="short text translations",
+    ),
 
     "endpoints.public_translate": Limit("20 per minute;60 per hour;200 per day"),
     # Content fetch: cheap once the article is tokenized, but a cold article
@@ -211,7 +235,14 @@ RATE_LIMITS = {
     # so a 404 on an already-gone lesson doesn't use any of it up.
     # Not for is_dev: testing a lesson means deleting and regenerating it again
     # and again.
-    "endpoints.delete_todays_lesson": Limit("3 per 5 hours", key="user", count="successes", dev_exempt=True),
+    "endpoints.delete_todays_lesson": Limit(
+        "3 per 5 hours",
+        key="user",
+        count="successes",
+        dev_exempt=True,
+        anon_rate="1 per day",
+        label="regenerating daily audio lessons",
+    ),
 
     # --- Paid calls: LLM, machine translation, text to speech ---------------
     #
@@ -222,73 +253,122 @@ RATE_LIMITS = {
     # doesn't hand out a second allowance, and per day, because a day is what
     # the bill is counted in.
     #
-    # The numbers are set from the heaviest real use we can picture, not from
-    # what is typical: a student reading for five hours, or a teacher
-    # preparing a week of texts in one evening. Nobody doing that should ever
-    # see a 429; anyone above these numbers is not reading.
+    # Verified accounts get ceilings set from the heaviest real use we can
+    # picture. Anonymous (guest) accounts get tighter `anon_rate` ceilings:
+    # enough to read real articles, hear audio, and test simplification, while
+    # keeping worst-case guest spend tiny and inviting them to create a free
+    # account if they hit a ceiling.
 
     # Every word tap in the reader. Five hours of reading at a tap every ten
     # seconds is 1800; the own-past-translation shortcut makes many of those
     # free, but the limit counts them anyway, hence the headroom.
-    "endpoints.translate_word": Limit("3000 per day", key="user"),
+    "endpoints.translate_word": Limit(
+        "3000 per day", key="user", anon_rate="150 per day", label="word translations"
+    ),
     # The alternatives menu, opened on a fraction of the taps above.
-    "endpoints.get_multiple_translations": Limit("1000 per day", key="user"),
-    "endpoints.get_translations_stream": Limit("1000 per day", key="user"),
-    "endpoints.translation_alternatives": Limit("1000 per day", key="user"),
+    "endpoints.get_multiple_translations": Limit(
+        "1000 per day", key="user", anon_rate="100 per day", label="translation alternatives"
+    ),
+    "endpoints.get_translations_stream": Limit(
+        "1000 per day", key="user", anon_rate="100 per day", label="translation alternatives"
+    ),
+    "endpoints.translation_alternatives": Limit(
+        "1000 per day", key="user", anon_rate="100 per day", label="translation alternatives"
+    ),
     # Typed lookups in the Translate tab. Each is a deliberate search, so a
     # thousand is a very long session of looking words up.
-    "endpoints.basic_translate": Limit("1000 per day", key="user"),
+    "endpoints.basic_translate": Limit(
+        "1000 per day", key="user", anon_rate="100 per day", label="translations"
+    ),
     # The explicit "Ask LLM" and "Explain" buttons. Both are a learner asking
     # about one word they are stuck on, a few dozen times on a hard day.
-    "endpoints.ask_llm_translation": Limit("300 per day", key="user"),
+    "endpoints.ask_llm_translation": Limit(
+        "300 per day", key="user", anon_rate="15 per day", label="AI translations"
+    ),
     # Fires by itself after a lookup the translators disagree on, which is a
     # small share of the taps above.
-    "endpoints.resolve_translation_disagreement": Limit("300 per day", key="user"),
-    "endpoints.explain_selection_endpoint": Limit("300 per day", key="user"),
+    "endpoints.resolve_translation_disagreement": Limit(
+        "300 per day", key="user", anon_rate="15 per day", label="AI translations"
+    ),
+    "endpoints.explain_selection_endpoint": Limit(
+        "300 per day", key="user", anon_rate="15 per day", label="AI explanations"
+    ),
 
     # Pronouncing a word or phrase. Exercises play audio on their own, so a
     # long practice session plus reading can reach several hundred. Cached
     # per phrase, so repeats cost us nothing, but they still count here.
-    "endpoints.tts": Limit("2000 per day", key="user"),
+    "endpoints.tts": Limit(
+        "2000 per day", key="user", anon_rate="200 per day", label="word pronunciations"
+    ),
     # A whole article read aloud is the single most expensive TTS call. It is
     # cached per article, and nobody listens to more than a handful a day.
-    "endpoints.mp3_of_full_article": Limit("30 per day", key="user"),
+    "endpoints.mp3_of_full_article": Limit(
+        "30 per day", key="user", anon_rate="2 per day", label="full-article audio"
+    ),
 
     # Example sentences and learning cards for words added by hand. Adding
     # a word is a deliberate act; three hundred in a day is a vocabulary
     # list being typed in, which is about as heavy as this gets.
-    "endpoints.generate_examples_for_word": Limit("300 per day", key="user"),
-    "endpoints.add_word_to_learning": Limit("300 per day", key="user"),
-    "endpoints.preview_learning_card": Limit("300 per day", key="user"),
+    "endpoints.generate_examples_for_word": Limit(
+        "300 per day", key="user", anon_rate="20 per day", label="example sentences"
+    ),
+    "endpoints.add_word_to_learning": Limit(
+        "300 per day", key="user", anon_rate="20 per day", label="adding custom words"
+    ),
+    "endpoints.preview_learning_card": Limit(
+        "300 per day", key="user", anon_rate="20 per day", label="word previews"
+    ),
     # Not like the three above: every exercise fetches these on its own, to
     # offer other contexts to swipe through. Mostly served from the database,
     # with the LLM as the fallback. A marathon of exercises is a few hundred.
-    "endpoints.alternative_sentences": Limit("2000 per day", key="user"),
+    "endpoints.alternative_sentences": Limit(
+        "2000 per day", key="user", anon_rate="50 per day", label="practice sentences"
+    ),
     # Asked only when a cloze answer differs from the expected word, and the
     # verdict is cached per (bookmark, typed word). Five hundred is a full day
     # of exercises with an unusually inventive learner.
-    "endpoints.judge_cloze_alternative": Limit("500 per day", key="user"),
+    "endpoints.judge_cloze_alternative": Limit(
+        "500 per day", key="user", anon_rate="50 per day", label="exercise answer checks"
+    ),
 
     # Whole-text LLM calls: the expensive ones, so tighter than the rest. Ten
     # texts at three levels is thirty simplifications; the busiest teacher-day
     # in the year to Oct 2026 was 25 uploads. Anyone hitting these shows up as
     # RATE LIMIT HIT in the daily log digest; raise the number then.
-    "endpoints.simplify_own_text": Limit("30 per day", key="user"),
-    "endpoints.simplify_article": Limit("30 per day", key="user"),
-    "endpoints.translate_and_adapt_article": Limit("20 per day", key="user"),
-    "endpoints.article_upload_simplify": Limit("20 per day", key="user"),
-    "endpoints.article_upload_translate_and_adapt": Limit("20 per day", key="user"),
+    "endpoints.simplify_own_text": Limit(
+        "30 per day", key="user", anon_rate="2 per day", label="article simplifications"
+    ),
+    "endpoints.simplify_article": Limit(
+        "30 per day", key="user", anon_rate="2 per day", label="article simplifications"
+    ),
+    "endpoints.translate_and_adapt_article": Limit(
+        "20 per day", key="user", anon_rate="2 per day", label="article adaptations"
+    ),
+    "endpoints.article_upload_simplify": Limit(
+        "20 per day", key="user", anon_rate="0 per day", label="custom article uploads"
+    ),
+    "endpoints.article_upload_translate_and_adapt": Limit(
+        "20 per day", key="user", anon_rate="0 per day", label="custom article uploads"
+    ),
     # Promoting an upload runs an LLM CEFR assessment the first time.
-    "endpoints.article_upload_promote": Limit("30 per day", key="user"),
+    "endpoints.article_upload_promote": Limit(
+        "30 per day", key="user", anon_rate="0 per day", label="custom article uploads"
+    ),
     # The teacher's "assess with LLM" button in the text editor.
-    "endpoints.assess_llm": Limit("30 per day", key="user"),
+    "endpoints.assess_llm": Limit(
+        "30 per day", key="user", anon_rate="0 per day", label="text difficulty checks"
+    ),
     # Each share generates a copy adapted to the recipient, and sends an email.
     # A hundred shares in a day is more friends than anyone has.
-    "endpoints.share_article_with_friend": Limit("100 per day", key="user"),
+    "endpoints.share_article_with_friend": Limit(
+        "100 per day", key="user", anon_rate="0 per day", label="sharing articles with friends"
+    ),
     # Generating a lesson is a script from the LLM plus several minutes of
     # TTS. An existing lesson for today is returned without generating, so
     # legitimate calls are a handful a day.
-    "endpoints.generate_daily_lesson": Limit("20 per day", key="user"),
+    "endpoints.generate_daily_lesson": Limit(
+        "20 per day", key="user", anon_rate="1 per day", label="daily audio lessons"
+    ),
 }
 
 
@@ -433,6 +513,72 @@ def _is_dev():
     return bool(session and session.user and session.user.is_dev)
 
 
+def _is_anonymous_request():
+    """Whether the request comes from an anonymous (guest) account."""
+    session = _request_session()
+    return bool(session and session.user and session.user.is_anonymous())
+
+
+def _global_key():
+    """Site-wide shared bucket, immune to IP rotation / Tor exit nodes."""
+    return "global"
+
+
+def _endpoint_limit_meta(endpoint):
+    """Return (label, has_anon_rate) configured for an endpoint, if any."""
+    entry = RATE_LIMITS.get(endpoint)
+    if entry is None:
+        return None, False
+    items = (entry,) if isinstance(entry, Limit) else entry
+    label = next((item.label for item in items if item.label), None)
+    has_anon_rate = any(item.anon_rate is not None for item in items)
+    return label, has_anon_rate
+
+
+def _breach_payload(endpoint, request_limit, is_anon):
+    """Build a clear, user-facing JSON body for HTTP 429 responses."""
+    label, has_anon_rate = _endpoint_limit_meta(endpoint)
+
+    if endpoint == "endpoints.add_anon_user":
+        return {
+            "error": "rate_limited",
+            "reason": "anon_signup_limit",
+            "message": (
+                "Guest sign-ups are busy right now. "
+                "Please create a free account with your email to continue."
+            ),
+        }
+
+    if is_anon and has_anon_rate:
+        amount = getattr(request_limit.limit, "amount", None)
+        what = label or "this feature"
+        if amount == 0:
+            msg = (
+                f"Create a free account to use {what}. "
+                "Your saved words and reading progress will stay with you."
+            )
+        else:
+            msg = (
+                f"You've reached the guest daily limit for {what} ({amount} per day). "
+                "Create a free account to keep going!"
+            )
+        return {
+            "error": "rate_limited",
+            "reason": "anon_limit",
+            "message": msg,
+        }
+
+    if label:
+        msg = f"You've reached the limit for {label}. Please try again later."
+    else:
+        msg = "Too many requests right now. Please wait a moment and try again."
+    return {
+        "error": "rate_limited",
+        "reason": "rate_limit",
+        "message": msg,
+    }
+
+
 def _storage_uri(app):
     """
     Where the counters live. memory:// keeps them inside each gunicorn worker,
@@ -477,11 +623,14 @@ def _log_breach(request_limit):
         if user_key.startswith("user:")
         else f"ip={get_remote_address()}"
     )
+    is_anon = _is_anonymous_request()
     log(
         f"RATE LIMIT HIT: {who} endpoint={flask.request.endpoint} "
         f"limit={request_limit.limit}"
+        + (" anon=1" if is_anon else "")
     )
-    return None  # keep the standard 429 response
+    payload = _breach_payload(flask.request.endpoint, request_limit, is_anon)
+    return flask.make_response(flask.jsonify(payload), 429)
 
 
 def init_limiter(app, enabled=True):
@@ -536,6 +685,7 @@ def apply_rate_limits_to_endpoints(app):
 
     key_funcs = {
         "ip": get_remote_address,
+        "global": _global_key,
         "session": _session_key,
         "user": _user_key,
         "target_email": _target_email_key,
@@ -556,12 +706,17 @@ def apply_rate_limits_to_endpoints(app):
     for endpoint, limits in RATE_LIMITS.items():
         for limit in (limits,) if isinstance(limits, Limit) else limits:
             deduct_when = {"failures": _was_rejected, "successes": _succeeded}.get(limit.count)
+            rate_value = (
+                (lambda r=limit.rate, a=limit.anon_rate: a if _is_anonymous_request() else r)
+                if limit.anon_rate is not None
+                else limit.rate
+            )
             # The decorated function has to go back into the routing table.
             # Calling limiter.limit(...) for its side effect alone registers
             # the limit under a name that request dispatch never looks up,
             # which enforces nothing while still looking like a working call.
             app.view_functions[endpoint] = limiter.limit(
-                limit.rate,
+                rate_value,
                 key_func=key_funcs[limit.key],
                 deduct_when=deduct_when,
                 exempt_when=_is_dev if limit.dev_exempt else None,
