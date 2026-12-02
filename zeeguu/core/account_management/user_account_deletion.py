@@ -35,6 +35,7 @@ from zeeguu.core.model import (
 from zeeguu.core.model import Article
 from zeeguu.core.model.exercise import Exercise
 from zeeguu.core.model.daily_audio_lesson import DailyAudioLesson
+from zeeguu.core.model.hidden_audio_lesson_situation import HiddenAudioLessonSituation
 from zeeguu.core.model.audio_lesson_generation_progress import AudioLessonGenerationProgress
 from zeeguu.core.model.user_word_interaction_history import UserWordInteractionHistory
 from zeeguu.core.model.example_sentence_context import ExampleSentenceContext
@@ -100,6 +101,7 @@ tables_to_modify = [
     Teacher,
     TeacherCohortMap,
     DailyAudioLesson,
+    HiddenAudioLessonSituation,
     AudioLessonGenerationProgress,
     UserWord,
     UserActivityData,
