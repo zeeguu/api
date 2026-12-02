@@ -98,6 +98,7 @@ def _generate_lesson_in_background(user_id, preparation):
             translation_language=preparation["translation_language"],
             cefr_level=preparation["cefr_level"],
             voice_variety=preparation["voice_variety"],
+            words_wanted=preparation.get("words_wanted"),
             progress=progress,
             raw_suggestion=preparation.get("raw_suggestion"),
             canonical_suggestion=preparation.get("canonical_suggestion"),
@@ -433,7 +434,7 @@ def check_daily_lesson_feasibility():
     {
         "feasible": true/false,
         "available_words": 5,
-        "required_words": 2,
+        "required_words": 1,
         "learned_language": "de",
         "message": "Ready to generate lesson" | "Not enough words available"
     }
@@ -443,13 +444,19 @@ def check_daily_lesson_feasibility():
     # Import the word selector to check available words
     from zeeguu.core.audio_lessons.word_selector import select_words_for_audio_lesson
     
+    from zeeguu.core.audio_lessons.word_selector import MIN_LESSON_WORDS
+    from zeeguu.core.model.user_preference import UserPreference
+
     # Check how many words are available for lesson generation
     selected_words, _ = select_words_for_audio_lesson(
-        user, 3, return_unscheduled_info=True
+        user,
+        UserPreference.get_audio_lesson_words(user),
+        return_unscheduled_info=True,
+        log_enabled=False,
     )
-    
+
     available_words = len(selected_words)
-    required_words = 2
+    required_words = MIN_LESSON_WORDS
     feasible = available_words >= required_words
     
     if feasible:

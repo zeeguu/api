@@ -9,6 +9,11 @@ from zeeguu.core.model.user import User
 from zeeguu.core.model.language import Language
 
 
+def _word_with_translation(meaning):
+    translation = meaning.translation.content if meaning.translation else None
+    return f"{meaning.origin.content} ({translation})" if translation else meaning.origin.content
+
+
 class DailyAudioLesson(db.Model):
     """
     Daily audio lesson that combines multiple meaning lessons for a user.
@@ -264,7 +269,10 @@ class DailyAudioLesson(db.Model):
         regular lesson endpoints, the shared-link endpoint, and activity
         history rows. Picks the first available source: dialogue title →
         "Topic/Situation: X" from canonical_suggestion → comma-joined
-        word origins. Returns None for a lesson with no segments.
+        word origins, each with its translation in parentheses
+        ("alligevel (anyway), i hvert fald (at least)"), so that wherever the
+        title is shown alone (Past Lessons, a share card, the lock screen) it
+        says what the words mean. Returns None for a lesson with no segments.
         """
         for segment in self.segments:
             if segment.segment_type == "dialogue_lesson" and segment.audio_lesson_dialogue:
@@ -272,12 +280,12 @@ class DailyAudioLesson(db.Model):
         if self.canonical_suggestion:
             prefix = "Situation" if self.lesson_type == "situation" else "Topic"
             return f"{prefix}: {self.canonical_suggestion}"
-        origins = [
-            segment.audio_lesson_meaning.meaning.origin.content
+        words = [
+            _word_with_translation(segment.audio_lesson_meaning.meaning)
             for segment in self.segments
             if segment.segment_type == "meaning_lesson" and segment.audio_lesson_meaning
         ]
-        return ", ".join(origins) if origins else None
+        return ", ".join(words) if words else None
 
     def cefr_level(self):
         """

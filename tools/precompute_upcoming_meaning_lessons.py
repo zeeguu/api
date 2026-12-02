@@ -46,9 +46,11 @@ from collections import defaultdict
 
 from zeeguu.core.model import User, db, AudioLessonMeaning, UserLanguage
 from zeeguu.core.model.user_activitiy_data import UserActivityData
+from zeeguu.core.model.user_preference import UserPreference
 from zeeguu.core.audio_lessons.voice_config import distinguishing_variety
 from zeeguu.core.audio_lessons.script_generator import LessonNotCorrect
 from zeeguu.core.audio_lessons.word_selector import (
+    MIN_LESSON_WORDS,
     select_words_for_audio_lesson,
 )
 from zeeguu.core.audio_lessons.daily_lesson_generator import DailyLessonGenerator
@@ -102,10 +104,14 @@ def get_precomputed_meanings_count(user, language):
     """
     # Get the next words that would be selected for a lesson
     next_words = select_words_for_audio_lesson(
-        user, num_words=3, language=language, log_enabled=False
+        user,
+        num_words=UserPreference.get_audio_lesson_words(user),
+        language=language,
+        log_enabled=False,
+        priority=UserPreference.get_audio_lesson_word_priority(user),
     )
 
-    if len(next_words) < 2:
+    if len(next_words) < MIN_LESSON_WORDS:
         # User doesn't have enough words for a lesson anyway
         return (-1, next_words)  # Return -1 to indicate "not enough words"
 
@@ -342,7 +348,7 @@ for user, last_activity in user_activity_map:
 
                 if precomputed_count == -1:
                     output(
-                        f"   [{language.name}] Not enough words available for lessons (need at least 2, has {len(next_words)})"
+                        f"   [{language.name}] Not enough words available for lessons (need at least {MIN_LESSON_WORDS}, has {len(next_words)})"
                     )
                     continue
 
