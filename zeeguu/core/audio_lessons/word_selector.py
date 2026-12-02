@@ -29,8 +29,11 @@ NOT_INVALID = Meaning.validated != Meaning.INVALID
 
 _FALLBACK_WORD_RANK = 999999
 
-# A Vocabulary lesson needs at least this many words to be made at all.
-MIN_LESSON_WORDS = 2
+# A Vocabulary lesson is made once this many words can be selected for it. One
+# is enough: a one-word lesson is better than none. The lesson can still end up
+# with fewer words than selected when the lesson check refuses some (spares
+# stand in for them, generate_daily_lesson), and with none it is not made.
+MIN_LESSON_WORDS = 1
 
 
 def _teachable():

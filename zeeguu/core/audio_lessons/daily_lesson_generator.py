@@ -158,7 +158,7 @@ class DailyLessonGenerator:
             )
             if len(selected_words) < MIN_LESSON_WORDS:
                 return {
-                    "error": f"Not enough words available for audio lesson. Need at least 2 words that haven't been in previous audio lessons.",
+                    "error": "No words available for an audio lesson. Words from audio lessons in the last 14 days are not picked again.",
                     "available_words": len(selected_words),
                     "status_code": 400,
                 }

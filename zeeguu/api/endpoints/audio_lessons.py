@@ -434,7 +434,7 @@ def check_daily_lesson_feasibility():
     {
         "feasible": true/false,
         "available_words": 5,
-        "required_words": 2,
+        "required_words": 1,
         "learned_language": "de",
         "message": "Ready to generate lesson" | "Not enough words available"
     }
