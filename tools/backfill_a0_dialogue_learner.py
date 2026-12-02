@@ -24,6 +24,7 @@ Usage (dry run lists everything; --apply writes the rows that are not doubtful):
 import argparse
 from collections import Counter
 
+from zeeguu.core.audio_lessons.lesson_script.voices import PEOPLE, SILENCE
 from zeeguu.core.audio_lessons.script_parser import parse_script
 
 MIN_RATIO = 1.5
@@ -34,10 +35,11 @@ def infer(script):
     """(dialogue as [(voice, text)], learner voice, list of doubts)."""
     runs, run = [], []
     lines = Counter()
-    for voice, text, _ in parse_script(script or ""):
-        if voice == "silence":
+    for line in parse_script(script or ""):
+        voice, text = line.voice, line.text
+        if voice == SILENCE:
             continue
-        if voice in ("man", "woman"):
+        if voice in PEOPLE:
             run.append((voice, text))
             lines[voice] += 1
         elif run:

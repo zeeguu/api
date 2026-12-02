@@ -16,7 +16,7 @@ from zeeguu.core.audio_lessons.lesson_script.challenges import challenges
 from zeeguu.core.audio_lessons.lesson_script.markers import VOICE_LINE
 from zeeguu.core.audio_lessons.lesson_script.spoken_line import without_teacher_l2_spans
 from zeeguu.core.audio_lessons.lesson_script.roles import roles_to_voices, voices_to_roles
-from zeeguu.core.audio_lessons.lesson_script.voices import other_voice
+from zeeguu.core.audio_lessons.lesson_script.voices import MAN, PEOPLE, other_voice
 from zeeguu.core.audio_lessons.words_heard import history_table
 from zeeguu.core.language.language_check import describe_mismatches, log_mismatches
 from zeeguu.core.llm_services import generate_audio_lesson_script
@@ -132,7 +132,7 @@ class NotAScript(Exception):
 def _is_a_script(script: str) -> bool:
     """A script has lines for the voices that speak the language being learned."""
     return any(
-        voice in TARGET_LANGUAGE_VOICES for voice, _, _ in parse_script(script or "")
+        line.voice in TARGET_LANGUAGE_VOICES for line in parse_script(script or "")
     )
 
 
@@ -589,7 +589,7 @@ def generate_dialogue_script(
         prompt_file = A0_LESSON_PROMPT
         heard = heard or []
         tuning = tuning or LessonTuning()
-        learner_role = (learner_character or "man").capitalize()
+        learner_role = (learner_character or MAN).capitalize()
         dialogue = _dialogue_for_beginner(
             origin_language, translation_language, suggestion, heard, learner_role
         )
@@ -817,10 +817,8 @@ A0_DIALOGUE_PROMPT = "a0_dialogue--natural_exchange-v1.txt"
 
 
 def dialogue_lines(script):
-    """A dialogue as [(voice, text)], voice "man" / "woman"."""
-    return tuple(
-        (voice, text) for voice, text, _ in parse_script(script or "") if voice in ("man", "woman")
-    )
+    """A dialogue as [(voice, text)], voice MAN or WOMAN."""
+    return tuple((line.voice, line.text) for line in parse_script(script or "") if line.voice in PEOPLE)
 
 
 def _dialogue_for_beginner(origin_language, translation_language, suggestion, heard, learner_role):

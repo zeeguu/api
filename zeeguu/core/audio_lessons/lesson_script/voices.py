@@ -7,6 +7,9 @@ TEACHER = "teacher"  # the teacher, in the learner's own language
 TEACHER_L2 = "teacherl2"  # the same teacher, saying words of the learned language
 MAN = "man"
 WOMAN = "woman"
+# Not a voice: a pause on a line of its own ("[2 seconds]"), as parse_script
+# reads it
+SILENCE = "silence"
 
 TEACHERS = (TEACHER, TEACHER_L2)
 PEOPLE = (MAN, WOMAN)  # the two people in the dialogue: the learner and the other person

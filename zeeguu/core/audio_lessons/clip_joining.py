@@ -24,6 +24,7 @@ from typing import Optional
 from pydub import AudioSegment
 from pydub.silence import detect_leading_silence
 
+from zeeguu.core.audio_lessons.lesson_script.spoken_line import SpokenLine
 from zeeguu.core.audio_lessons.lesson_script.voices import TEACHER, TEACHERS
 
 # Quieter than this counts as silence (dBFS)
@@ -57,13 +58,11 @@ CLOSING = "\"'”’»)]"
 
 @dataclass(frozen=True)
 class SaidLine:
-    """One line of a script, voiced: who says it and what, its clip, and the
-    seconds of silence after it. A silence line has no voice, text or clip."""
+    """A line of a script (who says what, and the pause after it) and its
+    clip, as the TTS service voiced it. A silence line has no clip."""
 
-    voice: Optional[str]
-    text: Optional[str]
+    spoken: SpokenLine
     clip: Optional[AudioSegment]
-    pause_after: float
 
 
 def ready_to_join(lines):
@@ -86,7 +85,7 @@ def as_loud_as_the_teacher(lines):
     if target is None:
         return lines
     return [
-        replace(line, clip=at_loudness(line.clip, target)) if line.clip and line.voice != TEACHER else line
+        replace(line, clip=at_loudness(line.clip, target)) if line.clip and line.spoken.voice != TEACHER else line
         for line in lines
     ]
 
@@ -95,7 +94,7 @@ def teacher_loudness(lines):
     """How loud the Teacher speaks in these lines (dBFS): all the Teacher's
     speech measured as one, so a long sentence counts for more than a short
     piece; None without a Teacher."""
-    speeches = [speech_in(line.clip) for line in lines if line.voice == TEACHER]
+    speeches = [speech_in(line.clip) for line in lines if line.spoken.voice == TEACHER]
     speeches = [speech for speech in speeches if speech is not None]
     if not speeches:
         return None
@@ -141,23 +140,24 @@ def without_silence_inside_sentences(lines):
     for index, line in enumerate(lines):
         before = lines[index - 1] if index > 0 else None
         after = lines[index + 1] if index + 1 < len(lines) else None
-        clip, pause_after = line.clip, line.pause_after
+        clip, spoken = line.clip, line.spoken
         if clip is not None:
-            if before is not None and runs_into(before, line):
+            if before is not None and runs_into(before.spoken, spoken):
                 clip = cut_silence_at_start(clip)
-            if after is not None and runs_into(line, after):
+            if after is not None and runs_into(spoken, after.spoken):
                 clip = cut_silence_at_end(clip)
-                pause_after = WORD_GAP
-        out.append(replace(line, clip=clip, pause_after=pause_after))
+                spoken = replace(spoken, pause=WORD_GAP)
+        out.append(SaidLine(spoken, clip))
     return out
 
 
 def runs_into(line, following):
-    """Whether line and following are pieces of one Teacher sentence: no
-    pause between them, both said by the Teacher (in either language), and
-    line does not end the sentence. Never between two speakers."""
+    """Whether line and following (SpokenLines) are pieces of one Teacher
+    sentence: no pause between them, both said by the Teacher (in either
+    language), and line does not end the sentence. Never between two
+    speakers."""
     return (
-        line.pause_after == 0
+        line.pause == 0
         and line.voice in TEACHERS
         and following.voice in TEACHERS
         and not line.text.rstrip().rstrip(CLOSING).endswith(SENTENCE_END)

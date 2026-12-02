@@ -423,7 +423,7 @@ def test_the_shared_parser_keeps_guillemets_in_teacher_lines():
     """«» are quotation marks (French, Russian...): the word in them is said."""
     from zeeguu.core.audio_lessons.script_parser import parse_script
 
-    assert "«Bahnhof»" in parse_script("Teacher: Le mot «Bahnhof» veut dire gare.")[0][1]
+    assert "«Bahnhof»" in parse_script("Teacher: Le mot «Bahnhof» veut dire gare.")[0].text
 
 
 # Prompt v5: [review], <l2> spans checked, the scene set first

@@ -24,6 +24,7 @@ trustworthy one, and it replaced an earlier scheme that glued lines into
 of chunks could be wrong.
 """
 
+from zeeguu.core.audio_lessons.lesson_script.voices import PEOPLE, TEACHER_L2
 from zeeguu.core.audio_lessons.script_parser import parse_script
 from zeeguu.core.language.language_check import (
     GROUP_LEVEL_FLOOR,
@@ -35,7 +36,7 @@ from zeeguu.logging import log
 
 # Voices that speak the language being learned. "Teacher" is deliberately absent —
 # see the module docstring.
-TARGET_LANGUAGE_VOICES = {"teacherl2", "man", "woman"}
+TARGET_LANGUAGE_VOICES = {TEACHER_L2, *PEOPLE}
 
 TARGET_LABEL = "Man/Woman/TeacherL2"
 
@@ -114,11 +115,11 @@ def _without_echoes(lines: list) -> list:
 def _short_line_mismatches(script, target_language, label_for_log):
     """See MIN_CHARS_TO_JUDGE_SHORT_LINES."""
     distinct = []
-    for voice_type, text, _ in parse_script(script):
-        if voice_type in TARGET_LANGUAGE_VOICES and text.lower() not in (
+    for line in parse_script(script):
+        if line.voice in TARGET_LANGUAGE_VOICES and line.text.lower() not in (
             seen.lower() for seen in distinct
         ):
-            distinct.append(text)
+            distinct.append(line.text)
     text = " ".join(distinct)
 
     confidence = plausibility(text, target_language) if len(text) >= MIN_CHARS_TO_JUDGE_SHORT_LINES else None
@@ -172,11 +173,7 @@ def find_language_mismatches(
     if short_lines:
         return _short_line_mismatches(script, target_language, label_for_log)
 
-    lines = [
-        text
-        for voice_type, text, _ in parse_script(script)
-        if voice_type in TARGET_LANGUAGE_VOICES
-    ]
+    lines = [line.text for line in parse_script(script) if line.voice in TARGET_LANGUAGE_VOICES]
 
     long_enough = _without_echoes(
         [line for line in lines if len(line.split()) >= MIN_WORDS_PER_LINE]

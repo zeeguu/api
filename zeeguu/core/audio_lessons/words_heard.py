@@ -20,6 +20,7 @@ from typing import Optional
 
 from sqlalchemy.orm import selectinload
 
+from zeeguu.core.audio_lessons.lesson_script.voices import PEOPLE
 from zeeguu.core.audio_lessons.script_parser import parse_script
 from zeeguu.core.audio_lessons.script_language_validator import TARGET_LANGUAGE_VOICES
 
@@ -51,10 +52,10 @@ def words_of(text: str) -> list:
 def target_language_words(script: str) -> Counter:
     """How often each word is said in the learned language, lowercased."""
     words = Counter()
-    for voice, text, _ in parse_script(script or ""):
-        if voice not in TARGET_LANGUAGE_VOICES:
+    for line in parse_script(script or ""):
+        if line.voice not in TARGET_LANGUAGE_VOICES:
             continue
-        words.update(words_of(_TIMING.sub(" ", text)))
+        words.update(words_of(_TIMING.sub(" ", line.text)))
     return words
 
 
@@ -65,9 +66,7 @@ def stored_dialogue(row) -> tuple:
     Empty for a row that has none.
     """
     return tuple(
-        (voice, text)
-        for voice, text, _ in parse_script(row.dialogue_script or "")
-        if voice in ("man", "woman")
+        (line.voice, line.text) for line in parse_script(row.dialogue_script or "") if line.voice in PEOPLE
     )
 
 

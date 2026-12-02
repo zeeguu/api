@@ -59,6 +59,7 @@ from zeeguu.core.model.db import db as flask_db  # the module `db` above has no 
 from zeeguu.core.model.user_language import UserLanguage
 from zeeguu.core.model.user_preference import UserPreference
 from zeeguu.core.word_scheduling.basicSR.four_levels_per_word import FourLevelsPerWord
+from zeeguu.core.audio_lessons.lesson_script.voices import MAN, WOMAN
 from zeeguu.logging import log
 
 
@@ -437,7 +438,7 @@ class DailyLessonGenerator:
             learner_character = (
                 UserPreference.get_audio_lesson_character(user)
                 or latest_learner_character(user, learned_lang)
-                or ("man" if history_lesson_count(user, learned_lang) % 2 == 0 else "woman")
+                or (MAN if history_lesson_count(user, learned_lang) % 2 == 0 else WOMAN)
             )
             # What the learner said about their earlier lessons: pace,
             # repetition, length (lesson_tuning.py).

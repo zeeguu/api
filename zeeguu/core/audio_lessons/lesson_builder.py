@@ -8,6 +8,7 @@ from pydub import AudioSegment
 
 from zeeguu.config import ZEEGUU_DATA_FOLDER
 from zeeguu.core.model import DailyAudioLesson
+from zeeguu.core.audio_lessons.lesson_script.voices import TEACHER, WOMAN
 from zeeguu.logging import log
 
 # Transition phrases the teacher says between meaning segments, per language.
@@ -256,7 +257,7 @@ class LessonBuilder:
         """Synthesize a short teacher phrase."""
         audio_path = voice_synthesizer.synthesize_segment(
             text=text,
-            voice_type="teacher",
+            voice_type=TEACHER,
             language_code=teacher_language,
             speaking_rate=1.0,
             teacher_language=teacher_language,
@@ -270,7 +271,7 @@ class LessonBuilder:
         """Synthesize a phrase in the learned language (using the woman voice)."""
         audio_path = voice_synthesizer.synthesize_segment(
             text=text,
-            voice_type="woman",
+            voice_type=WOMAN,
             language_code=learned_language,
             speaking_rate=0.9,
             teacher_language=learned_language,
