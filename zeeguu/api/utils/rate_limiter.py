@@ -178,7 +178,7 @@ RATE_LIMITS = {
     # proxies; past 500/day, web visitors seamlessly fall back to email signup)
     # plus a per-IP ceiling generous enough for a classroom behind one NAT.
     "endpoints.add_anon_user": (
-        Limit("500 per day", key="global", label="guest sign-ups"),
+        Limit("500 per day", key="global", count="successes", label="guest sign-ups"),
         Limit("50 per hour;100 per day", key="ip", label="guest sign-ups"),
     ),
 

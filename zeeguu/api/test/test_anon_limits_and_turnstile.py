@@ -238,3 +238,22 @@ def test_turnstile_fails_closed_when_cloudflare_unreachable(app, client, monkeyp
 
     rv = _create_anon_session(client, "outage-turnstile-user", turnstile_token="tok")
     assert rv.status_code == 403
+
+
+def test_rejected_turnstile_requests_do_not_consume_global_anon_budget(
+    app, client, limiting_enabled, monkeypatch
+):
+    """Bots rejected by Turnstile must not drain the 500/day global human budget."""
+    monkeypatch.setitem(app.config, "TURNSTILE_SECRET_KEY", "test-secret")
+    limiter = get_limiter()
+
+    for i in range(5):
+        rv = _create_anon_session(
+            client,
+            f"bot-{i}",
+            headers={"X-Forwarded-For": f"198.51.100.{i + 10}"},
+        )
+        assert rv.status_code == 403
+
+    global_keys = [k for k in limiter._storage.storage if "global" in str(k)]
+    assert global_keys == [] or limiter._storage.storage[global_keys[0]] == 0
