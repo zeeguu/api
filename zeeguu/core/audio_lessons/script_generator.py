@@ -279,13 +279,20 @@ CORRECTNESS_ATTEMPTS = 2
 # A0 lessons do (lesson_script.spoken_line), instead of a TeacherL2 line for
 # the taught word alone: the words in its notes ("the most common way to say
 # it is llover") were said by the Teacher's voice, 44 lines in 20 v7 lessons.
-MEANING_LESSON_PROMPT = "meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v8.txt"
+# v9 gives the opening line an example instead of describing it: v2 to v8 said
+# "saying that in the following conversation they will hear the word", and the
+# model sometimes said exactly that, "they" for the learner (lesson 1551).
+MEANING_LESSON_PROMPT = "meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v9.txt"
 MEANING_LESSON_PROMPT_VERSION = prompt_version_of(MEANING_LESSON_PROMPT)
 # The meaning prompts written with markers and expanded by code.
-MARKED_MEANING_PROMPTS = {"meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v7.txt", MEANING_LESSON_PROMPT}
+MARKED_MEANING_PROMPTS = {
+    "meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v7.txt",
+    "meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v8.txt",
+    MEANING_LESSON_PROMPT,
+}
 # The meaning prompts that quote the learned language in <l2> tags, not on
 # TeacherL2 lines.
-L2_TAG_MEANING_PROMPTS = {MEANING_LESSON_PROMPT}
+L2_TAG_MEANING_PROMPTS = {"meaning_lesson--teacher_challenges_both_dialogue_and_beyond-v8.txt", MEANING_LESSON_PROMPT}
 # Fewer marked answers than this and the markers were left out: the prompt
 # asks for a challenge per dialogue line (at least 8) and 4 more.
 MIN_MARKED_MEANING_ANSWERS = 8

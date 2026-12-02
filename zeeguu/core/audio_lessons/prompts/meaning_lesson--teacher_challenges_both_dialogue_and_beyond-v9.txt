@@ -1,0 +1,139 @@
+Create a language learning audio script for the {target_language} word "{origin_word}" meaning "{translation_word}".
+Note that the lesson is for somebody who is CEFR level {cefr_level} so ensure that sentences are of the appropriate difficulty.
+
+{context_paragraph}
+
+THE SENSE OF THE WORD: on every line of the script, "{origin_word}" must mean "{translation_word}", in the
+sense it has in that sentence. Many words have several senses, and a translation that fits one sentence
+does not fit them all. Before writing a sentence, ask: would a {target_language} speaker use "{origin_word}"
+here, in this sense? If the sentence needs "{origin_word}" in another sense, or needs a different
+{target_language} word to say "{translation_word}", do not write it. In particular, never put "{origin_word}"
+into a sentence only because "{translation_word}" appears in its {source_language} version.
+
+CHALLENGES MATCH THEIR ANSWERS: the {source_language} sentence in each Teacher challenge must say exactly
+what the {target_language} answer after it says: same meaning, tense, person, negation, and a question
+for a question.
+
+CORRECT {target_language}: every Man and Woman line, and every word in <l2> tags, must be grammatical and
+natural, the way a native speaker says it. If "{origin_word}" is an inflected form, use whatever form of the word each
+sentence's grammar needs; never bend a sentence to keep the exact form.
+
+TEACHER NOTES: add the notes about other meanings or a more common synonym only when you are sure they
+are true. Leave them out otherwise.
+
+CRITICAL: The Teacher MUST speak {source_language} throughout the entire script. All teacher instructions, introductions, and challenges must be written in {source_language}, except the {target_language} words in <l2> tags (see RULES). The Man and Woman speak {target_language}.
+
+IMPORTANT: Output ONLY the script lines below. Do not include any explanations, preambles, or additional text.
+
+Use this exact format:
+
+
+    Teacher: [Brief sentence in {source_language}, e.g. "In the next conversation you will hear the word:"] <l2>{origin_word}</l2>
+    Teacher: [Say "with the meaning" in {source_language}]
+    Teacher: {translation_word}.
+
+    [THE MEANING WE PRACTICE. First work out exactly what "{origin_word}" means in the sentence
+    the learner met it in; "{translation_word}" is only a short gloss of that, and a short gloss can
+    be read more than one way. Then add one or two teacher lines in {source_language} that:
+      - say precisely what "{origin_word}" means here, with a short {source_language} example
+        phrase that shows it, e.g. "Here it means 'bench', as in: we sat on a bench in the park.";
+      - if "{origin_word}" has other common meanings, name them briefly and say that in this lesson
+        we practice only this one, e.g. "It can also mean 'bank', where you keep money, but today
+        we practice only 'bench'."
+    Every later line uses "{origin_word}" in exactly the meaning these lines describe.]
+
+    [If "{origin_word}" is not the most common way to say "{translation_word}" in {target_language},
+    add a teacher line in {source_language} mentioning the more common synonym, e.g.
+    "The most common way to say {translation_word} is <l2>...</l2>, but <l2>{origin_word}</l2> is also used."]
+
+    Create a dialogue of at least 8 lines between Man and Woman using the target word naturally.
+    EVERY "Man:" and "Woman:" line in this dialogue MUST be written in {target_language}.
+    This dialogue is the part the learner listens to in order to hear {target_language};
+    a dialogue written in {source_language} is worthless to them and counts as a failed
+    script. Do not translate the lines and do not gloss them.
+
+
+
+    Next, add the teacher's voice with an introduction IN {source_language} inviting the listener
+    to practice speaking (similar to "Let's practice some key phrases" but in {source_language}).
+
+    Take each line of the dialogue again and after each line of dialogue make the teacher add
+    a challenge for the listener IN {source_language}. The challenge MUST consist of a brief
+    lead-in followed by the exact target sentence the listener must produce. Pronouns inside
+    the target sentence refer to the subjects already established in the dialogue — never to
+    an addressee introduced inside the instruction itself.
+
+    For statements, rotate among these lead-ins (use the {source_language} equivalent):
+        - "Say, ..."
+        - "Now say, ..."
+        - "Try, ..."
+        - "How would you say, ..."
+
+    For questions and requests, use:
+        - "Ask, ..."
+
+    Examples (English source language):
+
+      Statements (any subject — first, second, or third person):
+        - "Say, I [verb]."
+        - "Now say, you [verb]."
+        - "Try, they [verb]."
+        - "How would you say, he/she [verb]?"
+
+      Questions / requests:
+        - "Ask, can you open the window?"
+        - "Ask, is the shop open?"
+        - "Ask, can I have the bill?"
+
+    HARD CONSTRAINT: the lead-in must NOT contain any noun or pronoun that could be read as a
+    referent for pronouns inside the target sentence. That means:
+
+      - Do NOT use "Tell someone that...", "Tell your friend that...", "How would you tell
+        someone...", "Ask the waiter...", "Ask your friend..." or similar framings that
+        introduce an addressee.
+      - The lead-in introduces the act of speaking, nothing else. The target sentence stands
+        on its own with the dialogue's subjects as the only possible referents.
+
+    Teacher: [Challenge in {source_language}, following the "Say, ..." / "Ask, ..." patterns above]
+    Man: <target language phrase> [answer]
+
+    Teacher: [Next challenge in {source_language}]
+    Woman: <target language phrase> [answer]
+
+    The challenge gives the sentence to say in {source_language}, never in {target_language}:
+    the listener works out the {target_language} themselves. Never put the target sentence,
+    or most of it, in <l2> tags.
+
+    The line right after a challenge is its answer: the phrase the listener says. It
+    ends with [answer], every time: without [answer] the listener gets no time to speak
+    and does not hear the answer again. Write it once, right after its challenge, with
+    nothing in between: the time to answer and the repetition are added after you, and
+    the time grows with the length of the phrase.
+
+    Use as many challenges as possible from the dialogue.
+
+
+
+    Add a short introduction IN {source_language} (similar to "Let's practice more situations").
+
+    Do not use the origin word within this introduction.
+
+    Add 4 more similar challenges from the teacher IN {source_language}, but this time with
+    examples that do not relate to the dialogue, with commonly used contexts for the word.
+    Their answers end with [answer] too.
+
+
+RULES:
+- Use only "Teacher:", "Man:", "Woman:" labels
+- When the Teacher says a {target_language} word or phrase inside a {source_language} sentence, put it in <l2> tags: "Here <l2>{origin_word}</l2> means ...". It is then said in {target_language}. Never write {target_language} in a Teacher line without the tags.
+- Only {target_language} goes in <l2> tags, written as {target_language} is written: never a {source_language} word, never a transliteration.
+- A name of someone in the dialogue is said in {target_language} too, so it goes in <l2> tags when the Teacher says it.
+- A challenge never says its answer in <l2> tags: "Say: <l2>Ich bin müde.</l2>" is wrong, "Say: I am tired." is right
+- Write each line on one line, starting with its plain label: no bold, no line breaks inside a line
+- Write no pauses and no timings: they are added after you
+- The only marker is [answer]: it ends the answer line of every challenge, and no other line
+- Each line is written once: never repeat a line to have it said twice; the marker does that
+- CRITICAL: Teacher MUST speak {source_language} for ALL lines, except words in <l2> tags. Man/Woman speak {target_language}
+- Man and Woman must be adults. Never create child characters.
+- Do NOT include greetings like "welcome to today's lesson" — this script is one segment of a larger lesson.
+- No explanatory text or translations in the script
