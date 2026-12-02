@@ -651,11 +651,12 @@ def audio_lesson_feedback(lesson_id):
 @requires_session
 def audio_lesson_situations():
     """
-    How many lessons the learner has had in each situation, in one language
-    (?language=da; default: the learned language). The settings dialog shows
-    the count next to each situation.
+    The topics and situations the learner has had lessons in, in one language
+    (?language=da; default: the learned language), most recent first. The
+    settings dialog offers them, each with how many lessons they had in it.
 
-    Returns [{raw_suggestion, canonical_suggestion, lessons}].
+    Returns [{raw_suggestion, canonical_suggestion, lesson_type, lessons,
+    last_lesson_at}].
     """
     from zeeguu.core.audio_lessons.next_situations import lessons_per_situation
 
