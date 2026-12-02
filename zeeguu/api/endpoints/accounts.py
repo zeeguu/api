@@ -157,8 +157,18 @@ def add_anon_user():
     native_code = request.form.get("native_language_code", None)
     cefr_level = request.form.get("learned_cefr_level", None)
     platform = platform_from_form()
+    turnstile_token = request.form.get("turnstile_token", None)
     # Stripped of surrounding spaces, which the class lookup ignores too.
     invite_code = (request.form.get("invite_code") or "").strip() or None
+
+    from zeeguu.api.utils.turnstile import verify_turnstile_token
+
+    turnstile_ok, _ = verify_turnstile_token(turnstile_token)
+    if not turnstile_ok:
+        return make_error(
+            403,
+            "Verification check failed. Please try again or create a free account with your email.",
+        )
 
     # Checked before the user is created: a bad level after the commit below
     # would leave the account half-made, and a retry with the same uuid fails.
