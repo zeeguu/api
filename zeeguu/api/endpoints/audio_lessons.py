@@ -634,6 +634,11 @@ def audio_lesson_feedback(lesson_id):
         situation:  stay | one of the lesson's next_situations
 
     Returns {"lesson_id", "feedback": {aspect: value}}.
+
+    The web no longer asks these after a lesson (web#1445, Dec 2026): the pace
+    is set on its own page, the next situation in the Daily lessons dialog.
+    Installed apps bundle an older web that still asks and sends all four, so
+    this stays until those versions are gone.
     """
     user = User.find_by_id(flask.g.user_id)
     data = flask.request.get_json(silent=True) or {}
