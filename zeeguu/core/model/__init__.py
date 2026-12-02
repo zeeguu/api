@@ -116,6 +116,7 @@ from .daily_audio_lesson_wrapper import DailyAudioLessonWrapper
 from .daily_audio_lesson import DailyAudioLesson
 from .daily_audio_lesson_segment import DailyAudioLessonSegment
 from .daily_audio_subscription import DailyAudioSubscription
+from .hidden_audio_lesson_situation import HiddenAudioLessonSituation
 from .audio_lesson_feedback import AudioLessonFeedback
 from .audio_challenge import AudioChallenge
 from .audio_lesson_review import AudioLessonReview

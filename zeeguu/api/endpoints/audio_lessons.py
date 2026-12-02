@@ -672,6 +672,48 @@ def audio_lesson_situations():
     return json_result(lessons_per_situation(user, language))
 
 
+@api.route("/hide_audio_lesson_situation", methods=["POST"])
+@cross_domain
+@requires_session
+def hide_audio_lesson_situation():
+    """Remove a situation from the learner's situation picker: /audio_lesson_situations
+    leaves it out from now on. Its lessons stay in Past Lessons.
+
+    JSON: {raw_suggestion, language (optional; default: the learned language)}
+    """
+    return _set_situation_hidden(hidden=True)
+
+
+@api.route("/unhide_audio_lesson_situation", methods=["POST"])
+@cross_domain
+@requires_session
+def unhide_audio_lesson_situation():
+    """Undo hide_audio_lesson_situation. Same JSON."""
+    return _set_situation_hidden(hidden=False)
+
+
+def _set_situation_hidden(hidden):
+    from zeeguu.core.model import HiddenAudioLessonSituation
+
+    user = User.find_by_id(flask.g.user_id)
+    data = flask.request.get_json(silent=True) or {}
+    raw_suggestion = data.get("raw_suggestion")
+    if not isinstance(raw_suggestion, str) or not raw_suggestion.strip():
+        return json_result({"error": "Missing 'raw_suggestion'"}), 400
+    language = _resolve_subscription_language(user, data.get("language"))
+    if language is None:
+        return json_result({"error": "Unknown language"}), 400
+
+    # Not stripped: it is matched against daily_audio_lesson.raw_suggestion as stored
+    raw_suggestion = raw_suggestion[:128]
+    if hidden:
+        HiddenAudioLessonSituation.hide(db.session, user, language, raw_suggestion)
+    else:
+        HiddenAudioLessonSituation.unhide(db.session, user, language, raw_suggestion)
+    db.session.commit()
+    return json_result({"raw_suggestion": raw_suggestion, "hidden": hidden}), 200
+
+
 @api.route("/audio_lesson_generation_progress", methods=["GET"])
 @cross_domain
 @requires_session
@@ -796,7 +838,7 @@ def configure_daily_subscription():
       user.learned_language. Send the code the UI is showing to avoid writing
       the new config to the wrong language after a fast switch.
     """
-    from zeeguu.core.model import DailyAudioSubscription
+    from zeeguu.core.model import DailyAudioSubscription, HiddenAudioLessonSituation
 
     user = User.find_by_id(flask.g.user_id)
     lesson_type = flask.request.form.get("lesson_type", "").strip() or THREE_WORDS_LESSON
@@ -814,6 +856,9 @@ def configure_daily_subscription():
         db.session.add(sub)
     else:
         sub.configure(lesson_type, raw_suggestion)
+    if raw_suggestion:
+        # Chosen again (typed, or picked): back in the situation picker
+        HiddenAudioLessonSituation.unhide(db.session, user, language, raw_suggestion)
     # The subscription keeps only the current subject; the study asks when
     # learners picked theirs (the situation list in the lesson settings).
     # A pick after a lesson is in audio_lesson_feedback instead.

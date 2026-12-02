@@ -46,9 +46,14 @@ def lessons_per_situation(user, language):
     last_lesson_at}] of the learner's topic and situation lessons in this
     language, most recent first: for the settings dialog to offer the ones
     they had (a situation picker above A0), with how many lessons each and when
-    the last one was. lesson_type: "topic" or "situation"; last_lesson_at: ISO."""
+    the last one was. lesson_type: "topic" or "situation"; last_lesson_at: ISO.
+    Leaves out the ones the learner removed from the picker
+    (HiddenAudioLessonSituation)."""
     from sqlalchemy import func
 
+    from zeeguu.core.model.hidden_audio_lesson_situation import HiddenAudioLessonSituation
+
+    hidden = HiddenAudioLessonSituation.raw_suggestions_for(user, language)
     rows = (
         DailyAudioLesson.query.filter(
             DailyAudioLesson.user_id == user.id,
@@ -79,6 +84,7 @@ def lessons_per_situation(user, language):
             "last_lesson_at": last.isoformat() if last else None,
         }
         for raw, canonical, lesson_type, n, last in rows
+        if raw not in hidden
     ]
 
 
