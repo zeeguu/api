@@ -114,6 +114,18 @@ class VocabularyLessonWordsTest(ModelTestMixIn, TestCase):
         session.commit()
         assert self.words[4] not in self._select(num_words=4)
 
+    def test_a_word_taken_off_the_schedule_is_not_struggling(self):
+        # As give_slots_to_more_frequent_words leaves a word: fit for study,
+        # not learned, its schedule row deleted
+        parked = self._word(scheduled=False)
+        session.commit()
+        self._answered(parked, "W")
+        self._answered(parked, "W")
+        with patch("zeeguu.core.audio_lessons.word_selector._due_scheduled_words", return_value=[]), \
+             patch("zeeguu.core.audio_lessons.word_selector._other_scheduled_words", return_value=[]), \
+             patch("zeeguu.core.audio_lessons.word_selector._unscheduled_words_if_room", return_value=[]):
+            assert self._select(num_words=2) == []
+
     def test_with_due_priority_struggles_are_not_looked_at(self):
         self._answered(self.words[4], "W")
         with patch(

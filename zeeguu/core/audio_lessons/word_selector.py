@@ -200,9 +200,9 @@ def is_struggle(outcome: str) -> bool:
 
 
 def _struggling_words(user, language, teachable, recent_meaning_ids, limit):
-    """Step 0 under the "struggling" priority: words not yet learned with wrong
-    or helped answers in the last STRUGGLING_DAYS days, the most such answers
-    first, then the most recent."""
+    """Step 0 under the "struggling" priority: scheduled words not yet learned
+    with wrong or helped answers in the last STRUGGLING_DAYS days, the most
+    such answers first, then the most recent."""
     from zeeguu.core.model.exercise import Exercise
     from zeeguu.core.model.exercise_outcome import ExerciseOutcome
 
@@ -223,11 +223,14 @@ def _struggling_words(user, language, teachable, recent_meaning_ids, limit):
     if not struggles:
         return []
 
+    # Scheduled words only: a word off the schedule was parked there, e.g.
+    # by give_slots_to_more_frequent_words for a more frequent one, and a
+    # lesson would not schedule it again while the schedule is full.
     query = (
-        _user_words_in_language_query(user, language, teachable)
+        BasicSRSchedule._scheduled_user_words_query(user, language)
+        .filter(teachable)
         .filter(UserWord.id.in_(list(struggles)))
         .filter(UserWord.learned_time == None)
-        .filter(UserWord.fit_for_study == 1)
     )
     query = _exclude_already_used(query, (), recent_meaning_ids)
     words = query.all()
