@@ -42,9 +42,11 @@ def past_situations(user, language):
 
 
 def lessons_per_situation(user, language):
-    """[{raw_suggestion, canonical_suggestion, lessons}] of the learner's
-    lessons in this language, for the settings dialog to show next to each
-    situation how many lessons they have had in it."""
+    """[{raw_suggestion, canonical_suggestion, lesson_type, lessons,
+    last_lesson_at}] of the learner's topic and situation lessons in this
+    language, most recent first: for the settings dialog to offer the ones
+    they had (a situation picker above A0), with how many lessons each and when
+    the last one was. lesson_type: "topic" or "situation"; last_lesson_at: ISO."""
     from sqlalchemy import func
 
     rows = (
@@ -56,14 +58,27 @@ def lessons_per_situation(user, language):
         .with_entities(
             DailyAudioLesson.raw_suggestion,
             DailyAudioLesson.canonical_suggestion,
+            DailyAudioLesson.lesson_type,
             func.count(DailyAudioLesson.id),
+            func.max(DailyAudioLesson.created_at),
         )
-        .group_by(DailyAudioLesson.raw_suggestion, DailyAudioLesson.canonical_suggestion)
+        .group_by(
+            DailyAudioLesson.raw_suggestion,
+            DailyAudioLesson.canonical_suggestion,
+            DailyAudioLesson.lesson_type,
+        )
+        .order_by(func.max(DailyAudioLesson.created_at).desc())
         .all()
     )
     return [
-        {"raw_suggestion": raw, "canonical_suggestion": canonical, "lessons": n}
-        for raw, canonical, n in rows
+        {
+            "raw_suggestion": raw,
+            "canonical_suggestion": canonical,
+            "lesson_type": lesson_type,
+            "lessons": n,
+            "last_lesson_at": last.isoformat() if last else None,
+        }
+        for raw, canonical, lesson_type, n, last in rows
     ]
 
 

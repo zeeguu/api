@@ -269,6 +269,23 @@ def test_lessons_per_situation(logged_in_client):
     ]
 
 
+def test_lessons_per_situation_say_their_type_and_come_most_recent_first(logged_in_client):
+    from datetime import datetime, timedelta
+
+    older = _lesson_for(logged_in_client.email, "at the bakery")
+    newer = _lesson_for(logged_in_client.email, "grocery shopping")
+    DailyAudioLesson.query.get(older).created_at = datetime.now() - timedelta(days=3)
+    DailyAudioLesson.query.get(newer).created_at = datetime.now() - timedelta(days=1)
+    db.session.commit()
+
+    response = logged_in_client.client.get(logged_in_client.append_session("/audio_lesson_situations"))
+
+    assert [(r["raw_suggestion"], r["lesson_type"]) for r in response.json] == [
+        ("grocery shopping", "situation"), ("at the bakery", "situation"),
+    ]
+    assert response.json[0]["last_lesson_at"] > response.json[1]["last_lesson_at"]
+
+
 # Time to answer: a setting the Pace answers move a step (UserPreference.AUDIO_LESSON_ANSWER_TIME)
 
 MARKED = "Teacher: Hi.\nMan: Hej. [answer]"
