@@ -1490,7 +1490,9 @@ class User(db.Model):
     def _is_audio_lesson_feasible(self):
         """Check if audio lesson generation is feasible for this user."""
         from zeeguu.core.audio_lessons.voice_config import is_language_supported_for_audio
+        from zeeguu.core.audio_lessons.word_selector import MIN_LESSON_WORDS
         from zeeguu.core.audio_lessons.word_selector import select_words_for_audio_lesson
+        from zeeguu.core.model.user_preference import UserPreference
 
         # Check language support
         if not self.learned_language or not self.native_language:
@@ -1505,9 +1507,12 @@ class User(db.Model):
         # Check if enough words available
         try:
             selected_words, _ = select_words_for_audio_lesson(
-                self, 3, return_unscheduled_info=True
+                self,
+                UserPreference.get_audio_lesson_words(self),
+                return_unscheduled_info=True,
+                log_enabled=False,
             )
-            return len(selected_words) >= 2
+            return len(selected_words) >= MIN_LESSON_WORDS
         except Exception:
             return False
 

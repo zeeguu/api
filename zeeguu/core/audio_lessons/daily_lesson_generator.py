@@ -27,7 +27,10 @@ from zeeguu.core.audio_lessons.voice_config import (
     is_language_supported_for_audio,
 )
 from zeeguu.core.audio_lessons.voice_synthesizer import VoiceSynthesizer
-from zeeguu.core.audio_lessons.word_selector import select_words_for_audio_lesson
+from zeeguu.core.audio_lessons.word_selector import (
+    MIN_LESSON_WORDS,
+    select_words_for_audio_lesson,
+)
 from zeeguu.core.audio_lessons.words_heard import heard_lessons, history_lesson_count, latest_learner_character
 from zeeguu.core.audio_lessons import (
     lesson_lifecycle,
@@ -80,6 +83,13 @@ def _lookup_sentence(user_word):
         return None
     sentence = bookmark.get_context()
     return None if sentence == "[Context deleted]" else sentence
+
+
+# Words selected beyond those a Vocabulary lesson teaches, to stand in for words
+# the lesson check refuses. Without them, a refusal shrank the lesson: on
+# 2026-12-02 a learner got a Vocabulary lesson of one word. Refusals are
+# recorded (AudioLessonRefusal), so a refused word is not selected again.
+SPARE_WORDS = 3
 
 
 class DailyLessonGenerator:
@@ -138,14 +148,15 @@ class DailyLessonGenerator:
         # Select words for the lesson (only required for vocabulary lessons)
         is_dialogue = canonical_suggestion and lesson_type in ("topic", "situation")
         selected_words, unscheduled_words = [], []
+        words_wanted = UserPreference.get_audio_lesson_words(user)
         if not is_dialogue:
             selected_words, unscheduled_words = self.select_words_for_lesson(
-                user, 3, return_unscheduled_info=True
+                user, words_wanted, return_unscheduled_info=True
             )
             log(
-                f"[prepare_lesson_generation] Selected {len(selected_words)} words for lesson"
+                f"[prepare_lesson_generation] Selected {len(selected_words)} words for a lesson of {words_wanted}"
             )
-            if len(selected_words) < 2:
+            if len(selected_words) < MIN_LESSON_WORDS:
                 return {
                     "error": f"Not enough words available for audio lesson. Need at least 2 words that haven't been in previous audio lessons.",
                     "available_words": len(selected_words),
@@ -192,7 +203,7 @@ class DailyLessonGenerator:
         # Create progress tracking record
         # Dialogue lessons (topic/situation) generate one segment; auto generates per-word
         is_dialogue = canonical_suggestion and lesson_type in ("topic", "situation")
-        progress_total = 1 if is_dialogue else len(selected_words)
+        progress_total = 1 if is_dialogue else min(words_wanted, len(selected_words))
         progress = AudioLessonGenerationProgress.create_for_user(
             user=user, total_segments=progress_total, language=user.learned_language
         )
@@ -201,6 +212,7 @@ class DailyLessonGenerator:
         # Return preparation data for background generation
         return {
             "selected_word_ids": [w.id for w in selected_words],
+            "words_wanted": words_wanted,
             "unscheduled_word_ids": [w.id for w in unscheduled_words],
             "origin_language": origin_language,
             "translation_language": translation_language,
@@ -215,18 +227,16 @@ class DailyLessonGenerator:
         self, user: User, num_words: int = 3, return_unscheduled_info: bool = False
     ):
         """
-        Select words for a daily audio lesson.
-
-        Args:
-            user: The user to select words for
-            num_words: Number of words to select (default 3)
-
-        Returns:
-            List of UserWord objects, or empty list if not enough words available
+        Select words for a daily audio lesson: the num_words it should teach,
+        in the learner's word priority, then SPARE_WORDS more to stand in for
+        any the lesson check refuses (generate_daily_lesson).
         """
-        # Use the shared word selection logic
         return select_words_for_audio_lesson(
-            user, num_words, return_unscheduled_info=return_unscheduled_info
+            user,
+            num_words,
+            return_unscheduled_info=return_unscheduled_info,
+            priority=UserPreference.get_audio_lesson_word_priority(user),
+            spares=SPARE_WORDS,
         )
 
     def fix_refused_pair(self, user_word, refusal):
@@ -585,14 +595,18 @@ class DailyLessonGenerator:
         is_general: bool = False,
         *,
         voice_variety: str,
+        words_wanted: int = None,
     ) -> dict:
         """
         Generate a daily audio lesson for the given user with specific words.
 
         Args:
             user: The user to generate lesson for (for lesson ownership)
-            selected_words: List of UserWord objects to include in the lesson
-            unscheduled_words: List of UserWord objects that need to be scheduled
+            selected_words: The UserWords to teach, in order, then the spares
+                that stand in for words the lesson check refuses
+            unscheduled_words: Those of selected_words not yet scheduled; they
+                are scheduled only if the lesson teaches them
+            words_wanted: How many of selected_words to teach; None for all
             origin_language: Language code for the words being learned (e.g. 'es', 'da')
             translation_language: Language code for translations (e.g. 'en')
             cefr_level: CEFR level for the lesson (e.g. 'A1', 'B2')
@@ -629,19 +643,12 @@ class DailyLessonGenerator:
             db.session.add(daily_lesson)
             log(f"[generate_daily_lesson] Created daily lesson object")
 
-            # Schedule unscheduled words that were included in the lesson
-            # The word selector already checked if there's room (current_count < max_words_to_schedule)
-            # before including unscheduled words, so it's safe to schedule them now.
-            if unscheduled_words:
-                for user_word in unscheduled_words:
-                    # Create initial schedule for this word
-                    schedule = FourLevelsPerWord.find_or_create(db.session, user_word)
-                    log(
-                        f"[generate_daily_lesson] Scheduled unscheduled word: {user_word.meaning.origin.content}"
-                    )
+            if words_wanted is None:
+                words_wanted = len(selected_words)
 
             # Words the correctness check would not let us teach (auto mode only)
             refused = []
+            taught = []  # the words the lesson teaches (auto mode)
             meaning_lessons = []  # the word lessons it plays (auto mode)
 
             # Branch: topic/situation → single dialogue; auto → per-word meaning lessons
@@ -681,15 +688,20 @@ class DailyLessonGenerator:
                     )
             else:
                 # Auto mode: generate individual meaning lessons per word
-                for idx, user_word in enumerate(selected_words):
+                # In order, until words_wanted are taught: a refused word's
+                # place goes to the next one, a spare when the lesson's own
+                # words run out.
+                for user_word in selected_words:
+                    if len(taught) == words_wanted:
+                        break
                     meaning = user_word.meaning
                     log(
-                        f"[generate_daily_lesson] Processing word {idx+1}/{len(selected_words)}: {meaning.origin.content}"
+                        f"[generate_daily_lesson] Processing word {len(taught)+1}/{words_wanted}: {meaning.origin.content}"
                     )
 
                     # Update progress for this word
                     if progress:
-                        progress.start_segment(idx + 1, segment_name=meaning.origin.content)
+                        progress.start_segment(len(taught) + 1, segment_name=meaning.origin.content)
                         db.session.commit()
 
                     # Generate individual audio lesson meaning
@@ -728,11 +740,22 @@ class DailyLessonGenerator:
                         }
 
                     meaning_lessons.append(audio_lesson_meaning)
-                    # Add segment to daily lesson
+                    taught.append(user_word)
                     daily_lesson.add_meaning_segment(
                         audio_lesson_meaning=audio_lesson_meaning,
-                        sequence_order=idx + 1 - len(refused),
+                        sequence_order=len(taught),
                     )
+
+                # Words not yet scheduled are scheduled once the lesson teaches
+                # them, and only then: a spare left unused stays as it was. The
+                # word selector already checked there is room in the schedule.
+                unscheduled_ids = {w.id for w in unscheduled_words}
+                for user_word in taught:
+                    if user_word.id in unscheduled_ids:
+                        FourLevelsPerWord.find_or_create(db.session, user_word)
+                        log(
+                            f"[generate_daily_lesson] Scheduled unscheduled word: {user_word.meaning.origin.content}"
+                        )
 
                 # Not for an A0 learner: their settings count in A0 steps,
                 # which word lessons (written at A1) do not have, so these
@@ -742,7 +765,7 @@ class DailyLessonGenerator:
                         user, daily_lesson, Language.find_or_create(origin_language), meaning_lessons
                     )
 
-                if refused and len(refused) == len(selected_words):
+                if not taught:
                     words = ", ".join(w.meaning.origin.content for w in refused)
                     message = f"No word could be taught correctly: {words}"
                     log(f"[generate_daily_lesson] {message}")
@@ -787,7 +810,7 @@ class DailyLessonGenerator:
                 "audio_url": f"/audio/daily_lessons/{daily_lesson.id}.mp3",
                 "duration_seconds": daily_lesson.duration_seconds,
                 "generation_time_seconds": round(generation_time, 2),
-                "words": [w.as_dictionary() for w in selected_words if w not in refused],
+                "words": [w.as_dictionary() for w in taught],
             }
 
         except Exception as e:

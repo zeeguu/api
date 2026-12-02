@@ -176,6 +176,7 @@ def generate_for_user(user, lesson_type, raw_suggestion, timezone_offset):
             translation_language=result["translation_language"],
             cefr_level=result["cefr_level"],
             voice_variety=result["voice_variety"],
+            words_wanted=result.get("words_wanted"),
             progress=progress,
             raw_suggestion=raw_suggestion,
             canonical_suggestion=canonical,

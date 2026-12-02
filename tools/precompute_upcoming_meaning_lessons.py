@@ -46,6 +46,7 @@ from collections import defaultdict
 
 from zeeguu.core.model import User, db, AudioLessonMeaning, UserLanguage
 from zeeguu.core.model.user_activitiy_data import UserActivityData
+from zeeguu.core.model.user_preference import UserPreference
 from zeeguu.core.audio_lessons.voice_config import distinguishing_variety
 from zeeguu.core.audio_lessons.script_generator import LessonNotCorrect
 from zeeguu.core.audio_lessons.word_selector import (
@@ -102,7 +103,11 @@ def get_precomputed_meanings_count(user, language):
     """
     # Get the next words that would be selected for a lesson
     next_words = select_words_for_audio_lesson(
-        user, num_words=3, language=language, log_enabled=False
+        user,
+        num_words=UserPreference.get_audio_lesson_words(user),
+        language=language,
+        log_enabled=False,
+        priority=UserPreference.get_audio_lesson_word_priority(user),
     )
 
     if len(next_words) < 2:

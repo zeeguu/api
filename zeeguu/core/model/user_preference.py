@@ -138,6 +138,18 @@ class UserPreference(db.Model):
     # (lesson_tuning.REPETITION_CHOICES; above A0 only -1..1). The Repetition
     # answers after a lesson move it a step, as Pace answers move the time to answer.
     AUDIO_LESSON_REPETITION = "audio_lesson_repetition"
+    # How many words a Vocabulary lesson teaches, each in its own short
+    # dialogue. Unset: DEFAULT_AUDIO_LESSON_WORDS.
+    AUDIO_LESSON_WORDS = "audio_lesson_words"
+    AUDIO_LESSON_WORDS_CHOICES = ("2", "3", "4", "5")
+    DEFAULT_AUDIO_LESSON_WORDS = 3
+    # Which of the learner's words a Vocabulary lesson picks first.
+    # "struggling": words with recent wrong or helped answers in the exercises,
+    # then the ones due. "due": the ones the schedule has due, as before Dec 2026.
+    # Unset: "struggling".
+    AUDIO_LESSON_WORD_PRIORITY = "audio_lesson_word_priority"
+    AUDIO_LESSON_WORD_PRIORITIES = ("struggling", "due")
+    DEFAULT_AUDIO_LESSON_WORD_PRIORITY = "struggling"
 
     def __init__(self, user: User, key=None, value=None):
         self.user = user
@@ -425,6 +437,22 @@ class UserPreference(db.Model):
         cls.set_dropping_duplicates(session, user, cls.AUDIO_LESSON_MINUTES, str(minutes))
 
     @classmethod
+    def get_audio_lesson_words(cls, user: User) -> int:
+        """How many words the learner's Vocabulary lessons teach."""
+        value = cls._newest_value(user, cls.AUDIO_LESSON_WORDS)
+        if value in cls.AUDIO_LESSON_WORDS_CHOICES:
+            return int(value)
+        return cls.DEFAULT_AUDIO_LESSON_WORDS
+
+    @classmethod
+    def get_audio_lesson_word_priority(cls, user: User) -> str:
+        """Which words the learner's Vocabulary lessons pick first."""
+        value = cls._newest_value(user, cls.AUDIO_LESSON_WORD_PRIORITY)
+        if value in cls.AUDIO_LESSON_WORD_PRIORITIES:
+            return value
+        return cls.DEFAULT_AUDIO_LESSON_WORD_PRIORITY
+
+    @classmethod
     def parse_audio_lesson_answer_time(cls, value):
         """A time to answer as sent by a client, as an int from
         ANSWER_TIME_CHOICES; None when it is not one of them."""
@@ -534,6 +562,10 @@ class UserPreference(db.Model):
             "true" if stored_goal in cls.DAILY_GOAL_PICKER_CHOICES else "false"
         )
         preferences_dict[cls.DAILY_GOAL_MINUTES] = str(stored_goal or cls.DEFAULT_DAILY_GOAL_MINUTES)
+
+        # Always present, so clients show what the next Vocabulary lesson uses.
+        preferences_dict[cls.AUDIO_LESSON_WORDS] = str(cls.get_audio_lesson_words(user))
+        preferences_dict[cls.AUDIO_LESSON_WORD_PRIORITY] = cls.get_audio_lesson_word_priority(user)
 
         # Always present too: the slider shows the length the next lesson is
         # written for, also when the learner never set one.

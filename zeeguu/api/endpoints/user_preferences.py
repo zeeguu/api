@@ -26,6 +26,8 @@ class _ParsedPreference(NamedTuple):
 _CHOICE_PREFERENCES = (
     (UserPreference.AUDIO_LESSON_CHARACTER, UserPreference.AUDIO_LESSON_CHARACTERS),
     (UserPreference.WORD_SCHEDULING_STRATEGY, UserPreference.WORD_SCHEDULING_STRATEGIES),
+    (UserPreference.AUDIO_LESSON_WORDS, UserPreference.AUDIO_LESSON_WORDS_CHOICES),
+    (UserPreference.AUDIO_LESSON_WORD_PRIORITY, UserPreference.AUDIO_LESSON_WORD_PRIORITIES),
 )
 
 # Validated "true"/"false" preferences saved with duplicate cleanup.
@@ -94,13 +96,16 @@ _PRESENT_PREFERENCES = (
 
 # Settings whose changes are logged as PREFERENCE_CHANGED events: the study
 # reminder, the notification permission, the daily goal, the lesson length, time
-# to answer and repetition, varying exercise contexts, exercise families,
+# to answer and repetition, the words per Vocabulary lesson and which come first,
+# varying exercise contexts, exercise families,
 # flashcard self-grading, the practice grid, and showing the streak count.
 LOGGED_PREFERENCES = UserPreference.STUDY_REMINDER_KEYS + (
     UserPreference.DAILY_GOAL_MINUTES,
     UserPreference.AUDIO_LESSON_MINUTES,
     UserPreference.AUDIO_LESSON_ANSWER_TIME,
     UserPreference.AUDIO_LESSON_REPETITION,
+    UserPreference.AUDIO_LESSON_WORDS,
+    UserPreference.AUDIO_LESSON_WORD_PRIORITY,
     UserPreference.VARY_EXERCISE_CONTEXTS,
     UserPreference.EXERCISE_FAMILIES,
     UserPreference.FLASHCARD_SELF_GRADE,
