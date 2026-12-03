@@ -13,8 +13,9 @@ import os
 import time
 from typing import Optional
 
-from zeeguu.core.llm_services import claude, models
+from zeeguu.core.llm_services import models
 from zeeguu.core.llm_services.deepseek_client import deepseek_chat
+from zeeguu.core.llm_services.haiku_client import haiku_chat
 from zeeguu.logging import log
 
 PROMPT = """Transcribe the text a reader would read in this photo.
@@ -109,44 +110,23 @@ def _deepseek(image: bytes, media_type: str, timeout: int) -> Optional[str]:
 
 
 def _haiku(image: bytes, media_type: str, timeout: int) -> Optional[str]:
-    if not os.environ.get("ANTHROPIC_TEXT_SIMPLIFICATION_KEY"):
-        return None
-    import anthropic
-
-    model = models.TEXT_FROM_IMAGE
-    client = anthropic.Anthropic(
-        api_key=os.environ["ANTHROPIC_TEXT_SIMPLIFICATION_KEY"],
+    image_block = {
+        "type": "image",
+        "source": {"type": "base64", "media_type": media_type, "data": base64.b64encode(image).decode()},
+    }
+    reply = haiku_chat(
+        [image_block, {"type": "text", "text": PROMPT}],
+        max_tokens=MAX_REPLY_TOKENS,
+        temperature=0.0,
         timeout=timeout,
-        max_retries=0,
+        model=models.TEXT_FROM_IMAGE,
     )
-    response = client.messages.create(
-        model=model,
-        **claude.request_options(model),
-        **claude.sampling_options(model, 0.0),
-        max_tokens=claude.max_tokens(model, MAX_REPLY_TOKENS),
-        messages=[
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": media_type,
-                            "data": base64.b64encode(image).decode(),
-                        },
-                    },
-                    {"type": "text", "text": PROMPT},
-                ],
-            }
-        ],
-    )
-    if response.stop_reason == "max_tokens":
-        if not claude.response_text(response).strip():
+    if reply.stop_reason == "max_tokens":
+        if not reply.text.strip():
             # Haiku thinks too: cut off before any text is no sign of a long one.
             raise Exception("Haiku used up max_tokens thinking")
         raise TextTooLong()
-    if response.stop_reason == "refusal":
+    if reply.stop_reason == "refusal":
         log("text_from_image: Haiku declined")
         return None
-    return claude.response_text(response)
+    return reply.text

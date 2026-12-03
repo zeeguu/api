@@ -21,7 +21,7 @@ def providers(monkeypatch):
     (or an exception) per test; .calls records who was asked, in order."""
     monkeypatch.setenv("ANTHROPIC_TEXT_SIMPLIFICATION_KEY", "k")
     monkeypatch.setenv("DEEPSEEK_API_SIMPLIFICATIONS", "k")
-    state = SimpleNamespace(haiku=None, deepseek=None, calls=[], deepseek_max_tokens=None)
+    state = SimpleNamespace(haiku=None, deepseek=None, calls=[], deepseek_max_tokens=None, haiku_request=None)
 
     def answer(name, reply):
         state.calls.append(name)
@@ -31,7 +31,11 @@ def providers(monkeypatch):
 
     class FakeAnthropic:
         def __init__(self, **kwargs):
-            self.messages = SimpleNamespace(create=lambda **k: answer("haiku", state.haiku))
+            def create(**request):
+                state.haiku_request = request
+                return answer("haiku", state.haiku)
+
+            self.messages = SimpleNamespace(create=create)
 
     import anthropic
 
@@ -71,3 +75,11 @@ def test_deepseek_cut_off_while_thinking_is_a_failure(providers):
     providers.haiku = RuntimeError("overloaded")
     providers.deepseek = DeepSeekReply(text="", finish_reason="length")
     assert read() is None
+
+
+def test_the_photo_goes_to_haiku_as_an_image_then_the_prompt(providers):
+    providers.haiku = _haiku_response("Udgang")
+    assert t.text_from_image(b"\xff\xd8\xff", "image/jpeg") == "Udgang"
+    image, prompt = providers.haiku_request["messages"][0]["content"]
+    assert image["source"] == {"type": "base64", "media_type": "image/jpeg", "data": "/9j/"}
+    assert prompt == {"type": "text", "text": t.PROMPT}
