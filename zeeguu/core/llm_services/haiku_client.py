@@ -20,7 +20,7 @@ two one-shot text entry points:
 
 import os
 from dataclasses import dataclass
-from typing import Optional, Union
+from typing import Optional
 
 import anthropic
 
@@ -37,7 +37,7 @@ class HaikuReply:
 
 
 def _create(
-    content: Union[str, list],
+    content: str | list[dict],  # a message's content: text, or blocks (image, text, ...)
     max_tokens: int,
     temperature: float,
     timeout: int,
@@ -63,7 +63,7 @@ def _create(
 
 
 def haiku_chat(
-    content: Union[str, list],
+    content: str | list[dict],  # a message's content: text, or blocks (image, text, ...)
     *,
     max_tokens: int,
     temperature: float,
