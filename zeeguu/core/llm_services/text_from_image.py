@@ -34,6 +34,13 @@ MAX_REPLY_TOKENS = 1500
 # budget, shared by both providers, not one each.
 TIMEOUT_SECONDS = 30
 
+# deepseek-flash thinks before it answers and the thinking counts toward
+# max_tokens. On one flyer of nine short lines it thought for 850 to 1500+
+# tokens (2026-12-03); with max_tokens at MAX_REPLY_TOKENS one call spent all
+# 1500 thinking and wrote no text. Thinking off is no way out: the same flyer
+# then came back with ae/o/a for æ/ø/å and the layout line breaks kept.
+_DEEPSEEK_THINKING_HEADROOM = 4096
+
 # Less than this left, and Haiku is not worth starting.
 _MIN_SECONDS_FOR_FALLBACK = 5
 
@@ -80,12 +87,16 @@ def _deepseek(image: bytes, media_type: str, timeout: int) -> Optional[str]:
             }
         ],
         api_key=key,
-        max_tokens=MAX_REPLY_TOKENS,
+        max_tokens=MAX_REPLY_TOKENS + _DEEPSEEK_THINKING_HEADROOM,
         temperature=0.0,
         timeout=timeout,
         model=models.TEXT_FROM_IMAGE,
     )
     if reply.finish_reason == "length":
+        if not reply.text.strip():
+            # Cut off while still thinking: no sign the text is long, so Haiku
+            # gets its turn.
+            raise Exception("DeepSeek used up max_tokens thinking")
         raise TextTooLong()
     return reply.text
 
