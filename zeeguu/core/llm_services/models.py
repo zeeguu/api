@@ -136,7 +136,9 @@ GRAMMAR_CORRECTION_DEEPSEEK = DEEPSEEK_CHAT
 DEEPSEEK_GENERAL = DEEPSEEK_CHAT
 
 # Reading the text off a photo a learner took (a sign, a flyer, a letter):
-# DeepSeek first because it is cheaper, Haiku behind it. Nothing here is a
-# judgement call, it is transcription, so the cheaper tier is enough.
-TEXT_FROM_IMAGE = DEEPSEEK_FLASH
-TEXT_FROM_IMAGE_FALLBACK = ANTHROPIC_HAIKU
+# Haiku first, DeepSeek behind it. On ten eval photos (zeeguu-experiments/
+# text-from-image, 2026-12-03) both read the same text, but Haiku took about
+# 1s and $0.0004 a photo; deepseek-flash thinks first, so 3-12s and about
+# twice the cost.
+TEXT_FROM_IMAGE = ANTHROPIC_HAIKU
+TEXT_FROM_IMAGE_FALLBACK = DEEPSEEK_FLASH

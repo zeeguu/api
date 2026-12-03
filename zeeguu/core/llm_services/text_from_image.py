@@ -5,7 +5,7 @@ One transcription and nothing else. The result goes into the Translate box
 like a paste, so the learner sees it and can correct it before reading. The
 photo is not stored anywhere: it is sent to the model and dropped.
 
-DeepSeek first (cheaper), Haiku if DeepSeek fails.
+Haiku first (faster and cheaper), DeepSeek if Haiku fails.
 """
 
 import base64
@@ -25,7 +25,13 @@ PROMPT = """Transcribe the text a reader would read in this photo.
   small print such as legal notices.
 - Join lines that were only broken by layout; keep real paragraph breaks.
 
-Reply with the text alone. If there is no readable text, reply with nothing."""
+Reply with the text alone. If there is no readable text, reply with exactly
+NO_TEXT."""
+
+# Asked to "reply with nothing", both models described the picture instead
+# ("There is no readable text in this image. It shows..."), which would land
+# in the Translate box as the photo's text. A marker they do write.
+NO_TEXT = "NO_TEXT"
 
 # A photo's text is a sign or a page, never more than a short text holds.
 MAX_REPLY_TOKENS = 1500
@@ -54,7 +60,7 @@ def text_from_image(image: bytes, media_type: str) -> Optional[str]:
     """The text on the photo, "" when it has none, None when no model could
     read it."""
     deadline = time.monotonic() + TIMEOUT_SECONDS
-    for name, read in (("DeepSeek", _deepseek), ("Haiku", _haiku)):
+    for name, read in (("Haiku", _haiku), ("DeepSeek", _deepseek)):
         seconds_left = deadline - time.monotonic()
         if seconds_left < _MIN_SECONDS_FOR_FALLBACK:
             log(f"text_from_image: no time left for {name}")
@@ -62,7 +68,8 @@ def text_from_image(image: bytes, media_type: str) -> Optional[str]:
         try:
             text = read(image, media_type, int(seconds_left))
             if text is not None:
-                return text.strip()
+                text = text.strip()
+                return "" if text == NO_TEXT else text
         except TextTooLong:
             log(f"text_from_image: {name} reply cut off at {MAX_REPLY_TOKENS} tokens")
             return None
@@ -90,7 +97,7 @@ def _deepseek(image: bytes, media_type: str, timeout: int) -> Optional[str]:
         max_tokens=MAX_REPLY_TOKENS + _DEEPSEEK_THINKING_HEADROOM,
         temperature=0.0,
         timeout=timeout,
-        model=models.TEXT_FROM_IMAGE,
+        model=models.TEXT_FROM_IMAGE_FALLBACK,
     )
     if reply.finish_reason == "length":
         if not reply.text.strip():
@@ -106,7 +113,7 @@ def _haiku(image: bytes, media_type: str, timeout: int) -> Optional[str]:
         return None
     import anthropic
 
-    model = models.TEXT_FROM_IMAGE_FALLBACK
+    model = models.TEXT_FROM_IMAGE
     client = anthropic.Anthropic(
         api_key=os.environ["ANTHROPIC_TEXT_SIMPLIFICATION_KEY"],
         timeout=timeout,
@@ -135,6 +142,9 @@ def _haiku(image: bytes, media_type: str, timeout: int) -> Optional[str]:
         ],
     )
     if response.stop_reason == "max_tokens":
+        if not claude.response_text(response).strip():
+            # Haiku thinks too: cut off before any text is no sign of a long one.
+            raise Exception("Haiku used up max_tokens thinking")
         raise TextTooLong()
     if response.stop_reason == "refusal":
         log("text_from_image: Haiku declined")

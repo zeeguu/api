@@ -431,15 +431,15 @@ def test_haiku_reads_the_photo_when_deepseek_fails(monkeypatch):
     assert image_reading.text_from_image(b"x", "image/jpeg") == "Udgang"
 
 
-def test_deepseek_is_asked_first_and_haiku_not_at_all_when_it_answers(monkeypatch):
-    monkeypatch.setattr(image_reading, "_deepseek", lambda *a: "Udgang")
-    monkeypatch.setattr(image_reading, "_haiku", lambda *a: pytest.fail("asked Haiku"))
+def test_haiku_is_asked_first_and_deepseek_not_at_all_when_it_answers(monkeypatch):
+    monkeypatch.setattr(image_reading, "_haiku", lambda *a: "Udgang")
+    monkeypatch.setattr(image_reading, "_deepseek", lambda *a: pytest.fail("asked DeepSeek"))
     assert image_reading.text_from_image(b"x", "image/jpeg") == "Udgang"
 
 
 def test_no_provider_answering_is_none(monkeypatch):
-    monkeypatch.setattr(image_reading, "_deepseek", lambda *a: None)
     monkeypatch.setattr(image_reading, "_haiku", lambda *a: None)
+    monkeypatch.setattr(image_reading, "_deepseek", lambda *a: None)
     assert image_reading.text_from_image(b"x", "image/jpeg") is None
 
 
@@ -451,12 +451,12 @@ def test_the_photo_is_sent_as_what_it_is_not_what_the_client_said(client, monkey
     assert sent == ["image/png"]
 
 
-def test_a_reply_cut_off_at_the_token_cap_is_not_retried_with_haiku(monkeypatch):
+def test_a_reply_cut_off_at_the_token_cap_is_not_retried_with_deepseek(monkeypatch):
     def cut_off(*a):
         raise image_reading.TextTooLong()
 
-    monkeypatch.setattr(image_reading, "_deepseek", cut_off)
-    monkeypatch.setattr(image_reading, "_haiku", lambda *a: pytest.fail("asked Haiku"))
+    monkeypatch.setattr(image_reading, "_haiku", cut_off)
+    monkeypatch.setattr(image_reading, "_deepseek", lambda *a: pytest.fail("asked DeepSeek"))
     assert image_reading.text_from_image(b"x", "image/jpeg") is None
 
 
@@ -465,29 +465,29 @@ def test_both_providers_share_one_deadline(monkeypatch):
     monkeypatch.setattr(image_reading.time, "monotonic", lambda: clock[0])
     budgets = []
 
-    def slow_deepseek(image, media_type, timeout):
+    def slow_haiku(image, media_type, timeout):
         budgets.append(timeout)
         clock[0] += 20
-        raise ConnectionError("DeepSeek timed out")
+        raise ConnectionError("Haiku timed out")
 
-    def haiku(image, media_type, timeout):
+    def deepseek(image, media_type, timeout):
         budgets.append(timeout)
         return "Udgang"
 
-    monkeypatch.setattr(image_reading, "_deepseek", slow_deepseek)
-    monkeypatch.setattr(image_reading, "_haiku", haiku)
+    monkeypatch.setattr(image_reading, "_haiku", slow_haiku)
+    monkeypatch.setattr(image_reading, "_deepseek", deepseek)
     assert image_reading.text_from_image(b"x", "image/jpeg") == "Udgang"
     assert budgets == [image_reading.TIMEOUT_SECONDS, image_reading.TIMEOUT_SECONDS - 20]
 
 
-def test_haiku_is_not_started_without_time_left_to_answer(monkeypatch):
+def test_deepseek_is_not_started_without_time_left_to_answer(monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(image_reading.time, "monotonic", lambda: clock[0])
 
-    def deepseek_at_the_deadline(*a):
+    def haiku_at_the_deadline(*a):
         clock[0] += image_reading.TIMEOUT_SECONDS - 1
-        raise ConnectionError("DeepSeek timed out")
+        raise ConnectionError("Haiku timed out")
 
-    monkeypatch.setattr(image_reading, "_deepseek", deepseek_at_the_deadline)
-    monkeypatch.setattr(image_reading, "_haiku", lambda *a: pytest.fail("asked Haiku"))
+    monkeypatch.setattr(image_reading, "_haiku", haiku_at_the_deadline)
+    monkeypatch.setattr(image_reading, "_deepseek", lambda *a: pytest.fail("asked DeepSeek"))
     assert image_reading.text_from_image(b"x", "image/jpeg") is None
