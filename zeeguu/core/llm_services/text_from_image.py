@@ -10,6 +10,7 @@ DeepSeek first (cheaper), Haiku if DeepSeek fails.
 
 import base64
 import os
+import time
 from typing import Optional
 
 from zeeguu.core.llm_services import claude, models
@@ -29,24 +30,41 @@ Reply with the text alone. If there is no readable text, reply with nothing."""
 # A photo's text is a sign or a page, never more than a short text holds.
 MAX_REPLY_TOKENS = 1500
 
-# A learner is waiting with the camera still in hand.
+# A learner is waiting with the camera still in hand: this is the whole
+# budget, shared by both providers, not one each.
 TIMEOUT_SECONDS = 30
+
+# Less than this left, and Haiku is not worth starting.
+_MIN_SECONDS_FOR_FALLBACK = 5
+
+
+class TextTooLong(Exception):
+    """The reply was cut off at MAX_REPLY_TOKENS. Another model has the same
+    budget and would be cut off too, so there is no fallback for this."""
 
 
 def text_from_image(image: bytes, media_type: str) -> Optional[str]:
     """The text on the photo, "" when it has none, None when no model could
     read it."""
+    deadline = time.monotonic() + TIMEOUT_SECONDS
     for name, read in (("DeepSeek", _deepseek), ("Haiku", _haiku)):
+        seconds_left = deadline - time.monotonic()
+        if seconds_left < _MIN_SECONDS_FOR_FALLBACK:
+            log(f"text_from_image: no time left for {name}")
+            return None
         try:
-            text = read(image, media_type)
+            text = read(image, media_type, int(seconds_left))
             if text is not None:
                 return text.strip()
+        except TextTooLong:
+            log(f"text_from_image: {name} reply cut off at {MAX_REPLY_TOKENS} tokens")
+            return None
         except Exception as e:
             log(f"text_from_image: {name} failed: {e}")
     return None
 
 
-def _deepseek(image: bytes, media_type: str) -> Optional[str]:
+def _deepseek(image: bytes, media_type: str, timeout: int) -> Optional[str]:
     key = os.environ.get("DEEPSEEK_API_SIMPLIFICATIONS")
     if not key:
         return None
@@ -64,16 +82,15 @@ def _deepseek(image: bytes, media_type: str) -> Optional[str]:
         api_key=key,
         max_tokens=MAX_REPLY_TOKENS,
         temperature=0.0,
-        timeout=TIMEOUT_SECONDS,
+        timeout=timeout,
         model=models.TEXT_FROM_IMAGE,
     )
     if reply.finish_reason == "length":
-        log("text_from_image: DeepSeek reply truncated")
-        return None
+        raise TextTooLong()
     return reply.text
 
 
-def _haiku(image: bytes, media_type: str) -> Optional[str]:
+def _haiku(image: bytes, media_type: str, timeout: int) -> Optional[str]:
     if not os.environ.get("ANTHROPIC_TEXT_SIMPLIFICATION_KEY"):
         return None
     import anthropic
@@ -81,12 +98,13 @@ def _haiku(image: bytes, media_type: str) -> Optional[str]:
     model = models.TEXT_FROM_IMAGE_FALLBACK
     client = anthropic.Anthropic(
         api_key=os.environ["ANTHROPIC_TEXT_SIMPLIFICATION_KEY"],
-        timeout=TIMEOUT_SECONDS,
+        timeout=timeout,
         max_retries=0,
     )
     response = client.messages.create(
         model=model,
         **claude.request_options(model),
+        **claude.sampling_options(model, 0.0),
         max_tokens=claude.max_tokens(model, MAX_REPLY_TOKENS),
         messages=[
             {
@@ -105,7 +123,9 @@ def _haiku(image: bytes, media_type: str) -> Optional[str]:
             }
         ],
     )
-    if response.stop_reason in ("max_tokens", "refusal"):
-        log(f"text_from_image: Haiku stopped with {response.stop_reason}")
+    if response.stop_reason == "max_tokens":
+        raise TextTooLong()
+    if response.stop_reason == "refusal":
+        log("text_from_image: Haiku declined")
         return None
     return claude.response_text(response)
