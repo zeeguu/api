@@ -26,6 +26,14 @@ FOUR_DAYS_COOLING = 4 * ONE_DAY
 EIGHT_DAYS_COOLING = 8 * ONE_DAY
 
 
+def _noon_today():
+    # A fixed time of day: the scheduler ignores an answer if the word is not
+    # due by the end of that calendar day (there_was_no_need_for_practice_on_date),
+    # and a level-up sets the next practice 30 minutes ahead. Starting from
+    # datetime.now() made these tests fail whenever CI ran after 23:30.
+    return datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+
+
 PRODUCTION_SOURCE = "Flashcard_L2W_from_L1W"
 
 class SchedulerTest(ModelTestMixIn):
@@ -89,14 +97,14 @@ class SchedulerTest(ModelTestMixIn):
         bookmark = BookmarkRule(self.four_levels_user).bookmark
 
         schedule = self._new_schedule_after_exercise(
-            bookmark, OutcomeRule().correct, datetime.now()
+            bookmark, OutcomeRule().correct, _noon_today()
         )
         self.assert_schedule(schedule, 0, 1, ONE_DAY_COOLING, 1)
 
         bookmark_2 = BookmarkRule(self.four_levels_user).bookmark
 
         schedule = self._new_schedule_after_exercise(
-            bookmark_2, OutcomeRule().wrong, datetime.now()
+            bookmark_2, OutcomeRule().wrong, _noon_today()
         )
         self.assert_schedule(schedule, 0, 1, 0, 0)
 
@@ -109,7 +117,7 @@ class SchedulerTest(ModelTestMixIn):
 
         bookmark = BookmarkRule(self.four_levels_user).bookmark
 
-        first_date = datetime.now()
+        first_date = _noon_today()
         schedule = self._new_schedule_after_exercise(
             bookmark, OutcomeRule().correct, first_date
         )
@@ -193,12 +201,12 @@ class SchedulerTest(ModelTestMixIn):
         bookmark = BookmarkRule(self.four_levels_user).bookmark
 
         schedule = self._new_schedule_after_exercise(
-            bookmark, OutcomeRule().correct, datetime.now()
+            bookmark, OutcomeRule().correct, _noon_today()
         )
         self.assert_schedule(schedule, 0, 1, ONE_DAY_COOLING, 1)
 
         schedule = self._new_schedule_after_exercise(
-            bookmark, OutcomeRule().correct, datetime.now()
+            bookmark, OutcomeRule().correct, _noon_today()
         )
 
         self.assert_schedule(schedule, 0, 1, ONE_DAY_COOLING, 1)
@@ -211,7 +219,7 @@ class SchedulerTest(ModelTestMixIn):
 
         bookmark = BookmarkRule(self.four_levels_user).bookmark
 
-        first_date = datetime.now()
+        first_date = _noon_today()
         schedule = self._new_schedule_after_exercise(
             bookmark, OutcomeRule().correct, first_date
         )
@@ -244,7 +252,7 @@ class SchedulerTest(ModelTestMixIn):
 
         random_bookmark = BookmarkRule(self.four_levels_user).bookmark
 
-        first_date = datetime.now()
+        first_date = _noon_today()
         schedule = self._new_schedule_after_exercise(
             random_bookmark, OutcomeRule().correct, first_date
         )
@@ -359,7 +367,7 @@ class SchedulerTest(ModelTestMixIn):
 
     def _simulate_progression_up_to_productive_cycle(self, bookmark):
 
-        first_date = datetime.now()
+        first_date = _noon_today()
 
         self._new_schedule_after_exercise(
             bookmark,
