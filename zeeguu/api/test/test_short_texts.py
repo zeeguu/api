@@ -366,3 +366,78 @@ def test_touch_moves_text_to_the_top_without_fetching_tokens(client):
     assert client.response_from_post(f"/short_texts/{older}/touch").status_code == 200
     assert [each["id"] for each in client.get("/short_texts")] == [older, newer]
     assert client.response_from_post("/short_texts/999999/touch").status_code == 404
+
+
+# --- the text on a photo ------------------------------------------------
+
+import io
+
+from zeeguu.core.llm_services import text_from_image as image_reading
+
+HYRE_CARD = "Slip for udlæg på forretningsturen.\n\nMed Hyre Business kan medarbejdere booke en bil."
+
+
+def _photo(client, data=b"\xff\xd8\xff fake jpeg", content_type="image/jpeg"):
+    return client.client.post(
+        client.append_session("/text_from_image"),
+        data={"image": (io.BytesIO(data), "IMG_5701.jpeg", content_type)},
+        content_type="multipart/form-data",
+    )
+
+
+def test_the_text_on_a_photo_comes_back_for_the_learner_to_look_at(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        image_reading, "text_from_image", lambda data, media_type: sent.append(media_type) or HYRE_CARD
+    )
+
+    response = _photo(client)
+
+    assert response.status_code == 200
+    assert response.json == {"text": HYRE_CARD}
+    assert sent == ["image/jpeg"]
+    # Nothing kept: it becomes a short text only if the learner reads it
+    assert client.get("/short_texts") == []
+
+
+def test_a_photo_no_model_could_read_is_reported(client, monkeypatch):
+    monkeypatch.setattr(image_reading, "text_from_image", lambda *a: None)
+    assert _photo(client).status_code == 502
+
+
+def test_a_photo_with_no_text_is_an_empty_text_not_an_error(client, monkeypatch):
+    monkeypatch.setattr(image_reading, "text_from_image", lambda *a: "")
+    assert _photo(client).json == {"text": ""}
+
+
+def test_not_a_photo_is_refused_before_any_model_is_asked(client, monkeypatch):
+    monkeypatch.setattr(image_reading, "text_from_image", lambda *a: pytest.fail("asked a model"))
+    assert _photo(client, b"%PDF", "application/pdf").status_code == 415
+    assert client.response_from_post("/text_from_image").status_code == 400
+
+
+def test_too_large_a_photo_is_refused_before_any_model_is_asked(client, monkeypatch):
+    monkeypatch.setattr(image_reading, "text_from_image", lambda *a: pytest.fail("asked a model"))
+    big = b"\xff" * (short_texts.MAX_IMAGE_BYTES + 1)
+    assert _photo(client, big).status_code == 413
+
+
+def test_haiku_reads_the_photo_when_deepseek_fails(monkeypatch):
+    def deepseek_down(*a):
+        raise ConnectionError("DeepSeek unreachable")
+
+    monkeypatch.setattr(image_reading, "_deepseek", deepseek_down)
+    monkeypatch.setattr(image_reading, "_haiku", lambda *a: "  Udgang \n")
+    assert image_reading.text_from_image(b"x", "image/jpeg") == "Udgang"
+
+
+def test_deepseek_is_asked_first_and_haiku_not_at_all_when_it_answers(monkeypatch):
+    monkeypatch.setattr(image_reading, "_deepseek", lambda *a: "Udgang")
+    monkeypatch.setattr(image_reading, "_haiku", lambda *a: pytest.fail("asked Haiku"))
+    assert image_reading.text_from_image(b"x", "image/jpeg") == "Udgang"
+
+
+def test_no_provider_answering_is_none(monkeypatch):
+    monkeypatch.setattr(image_reading, "_deepseek", lambda *a: None)
+    monkeypatch.setattr(image_reading, "_haiku", lambda *a: None)
+    assert image_reading.text_from_image(b"x", "image/jpeg") is None

@@ -21,6 +21,8 @@ https://platform.claude.com/docs/en/about-claude/models/overview for current IDs
 ANTHROPIC_SONNET = "claude-sonnet-5-5"  # current Sonnet tier; thinking off via claude.request_options
 ANTHROPIC_HAIKU = "claude-haiku-5-5"  # current Haiku (fast / cheap); low-effort thinking via claude.request_options
 DEEPSEEK_CHAT = "deepseek-chat"
+# DeepSeek's image-reading model (V4.1 Flash). deepseek-chat answers images with a 400.
+DEEPSEEK_FLASH = "deepseek-flash"
 
 # --- The most a model writes in one reply. ---
 # A request above it is rejected outright: deepseek-chat answers max_tokens >
@@ -132,3 +134,9 @@ GRAMMAR_CORRECTION_DEEPSEEK = DEEPSEEK_CHAT
 
 # DeepSeek general chat (simplification + its fallback path).
 DEEPSEEK_GENERAL = DEEPSEEK_CHAT
+
+# Reading the text off a photo a learner took (a sign, a flyer, a letter):
+# DeepSeek first because it is cheaper, Haiku behind it. Nothing here is a
+# judgement call, it is transcription, so the cheaper tier is enough.
+TEXT_FROM_IMAGE = DEEPSEEK_FLASH
+TEXT_FROM_IMAGE_FALLBACK = ANTHROPIC_HAIKU

@@ -22,6 +22,7 @@ from zeeguu.core.constants import (
     EVENT_SHORT_TEXT_OPENED,
     EVENT_SHORT_TEXT_TRANSLATED,
 )
+from zeeguu.core.llm_services import text_from_image as image_reading
 from zeeguu.core.model import Bookmark, ShortText, User, UserActivityData, UserShortText
 from zeeguu.core.model.short_text import ShortTextTranslation
 from zeeguu.logging import log
@@ -346,3 +347,35 @@ def short_text_translate(short_text_id, to_lang_code):
     _log(user, EVENT_SHORT_TEXT_TRANSLATED, short_text, {"to": to_lang_code})
     db_session.commit()
     return json_result({"translation": translation})
+
+
+# What Anthropic takes per image; the web client sends a photo shrunk to
+# well under this (about 1600px on its long side).
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+_IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+
+
+@api.route("/text_from_image", methods=["POST"])
+@cross_domain
+@requires_session
+def text_from_image():
+    """
+    The text on a photo (multipart field "image"), as {"text": ...}, for the
+    learner to look at in the Translate box before reading it. Nothing is
+    stored: neither the photo nor the text, which is kept only if the learner
+    then reads it as a short text.
+    """
+    image = request.files.get("image")
+    if not image:
+        return make_error(400, "image required")
+    if image.mimetype not in _IMAGE_TYPES:
+        return make_error(415, "Send a JPEG, PNG, WebP or GIF photo.")
+    data = image.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        return make_error(413, "This photo is too large. Try a smaller one.")
+
+    text = image_reading.text_from_image(data, image.mimetype)
+    if text is None:
+        return make_error(502, "Could not read the photo. Please try again.")
+    # The rest of the way is a short text, with the same cap
+    return json_result({"text": text[:MAX_SHORT_TEXT_CHARS]})
