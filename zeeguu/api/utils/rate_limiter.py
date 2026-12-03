@@ -205,6 +205,14 @@ RATE_LIMITS = {
         anon_rate="5 per day",
         label="saving short texts",
     ),
+    # Reading the text off a photo: one paid vision call each. A learner
+    # photographs a few signs or letters a day.
+    "endpoints.text_from_image": Limit(
+        "10 per minute;50 per day",
+        key="user",
+        anon_rate="3 per day",
+        label="photos read",
+    ),
     "endpoints.short_text_translate": Limit(
         "30 per minute;300 per day",
         key="user",
