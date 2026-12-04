@@ -19,11 +19,13 @@ class MonthlyActiveUsersCache(db.Model):
     id = Column(Integer, primary_key=True)
     year_month = Column(String(7), unique=True, nullable=False)  # e.g., "2026-01"
     active_users = Column(Integer, nullable=False)
+    engaged_users = Column(Integer, nullable=True)
     computed_at = Column(DateTime, nullable=False)
 
-    def __init__(self, year_month, active_users):
+    def __init__(self, year_month, active_users, engaged_users):
         self.year_month = year_month
         self.active_users = active_users
+        self.engaged_users = engaged_users
         self.computed_at = datetime.now()
 
     @classmethod
@@ -35,14 +37,15 @@ class MonthlyActiveUsersCache(db.Model):
             return None
 
     @classmethod
-    def set_cached(cls, session, year_month, active_users):
-        """Set or update cached count for a month."""
+    def set_cached(cls, session, year_month, active_users, engaged_users):
+        """Set or update cached counts for a month."""
         existing = cls.get_cached(year_month)
         if existing:
             existing.active_users = active_users
+            existing.engaged_users = engaged_users
             existing.computed_at = datetime.now()
         else:
-            new_entry = cls(year_month, active_users)
+            new_entry = cls(year_month, active_users, engaged_users)
             session.add(new_entry)
         session.commit()
 

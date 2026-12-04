@@ -6,6 +6,7 @@ Replaces frequent email notifications with a consolidated dashboard view.
 
 import threading
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from flask import request, Response
@@ -1690,51 +1691,69 @@ def user_stats_platform_dashboard(platform_id):
     return admin_html_response(html)
 
 
+# An engaged user has, within the month, >= 10 minutes of sessions in total
+# or sessions on >= 3 distinct days. It leaves out one-off visits and the
+# accounts made to try the app out.
+ENGAGED_MIN_MS = 10 * 60 * 1000
+ENGAGED_MIN_DAYS = 3
+
+
+@dataclass(frozen=True)
+class MonthlyActiveUsers:
+    active: int
+    engaged: int
+
+
 def _compute_active_users_for_month(month_start, month_end):
-    """Compute active user count for a specific month range."""
-    from sqlalchemy import func, distinct, union_all
+    """Active and engaged user counts for a month range."""
+    from sqlalchemy import case, func, literal, union_all
 
-    exercise_users = (
-        db_session.query(distinct(UserExerciseSession.user_id))
-        .filter(UserExerciseSession.start_time >= month_start)
-        .filter(UserExerciseSession.start_time < month_end)
-    )
+    def sessions(session_class):
+        return db_session.query(
+            session_class.user_id.label("user_id"),
+            session_class.start_time.label("start_time"),
+            session_class.duration.label("duration"),
+        ).filter(
+            session_class.start_time >= month_start,
+            session_class.start_time < month_end,
+        )
 
-    reading_users = (
-        db_session.query(distinct(UserReadingSession.user_id))
-        .filter(UserReadingSession.start_time >= month_start)
-        .filter(UserReadingSession.start_time < month_end)
-    )
-
-    browsing_users = (
-        db_session.query(distinct(UserBrowsingSession.user_id))
-        .filter(UserBrowsingSession.start_time >= month_start)
-        .filter(UserBrowsingSession.start_time < month_end)
-    )
-
-    audio_users = (
-        db_session.query(distinct(DailyAudioLesson.user_id))
-        .filter(DailyAudioLesson.last_completed_at >= month_start)
-        .filter(DailyAudioLesson.last_completed_at < month_end)
-    )
-
+    # Completed audio lessons count as activity on that day, with no duration.
     # Bookmarks don't count: backfills create them with time=now (e.g. api#837)
-    listening_users = (
-        db_session.query(distinct(UserListeningSession.user_id))
-        .filter(UserListeningSession.start_time >= month_start)
-        .filter(UserListeningSession.start_time < month_end)
+    audio_lessons = db_session.query(
+        DailyAudioLesson.user_id.label("user_id"),
+        DailyAudioLesson.last_completed_at.label("start_time"),
+        literal(0).label("duration"),
+    ).filter(
+        DailyAudioLesson.last_completed_at >= month_start,
+        DailyAudioLesson.last_completed_at < month_end,
     )
 
-    all_users = union_all(
-        exercise_users, reading_users, browsing_users, audio_users, listening_users
+    activity = union_all(
+        sessions(UserExerciseSession),
+        sessions(UserReadingSession),
+        sessions(UserBrowsingSession),
+        sessions(UserListeningSession),
+        audio_lessons,
     ).subquery()
 
-    from sqlalchemy import func, distinct
-    return db_session.query(func.count(distinct(all_users.c[0]))).scalar() or 0
+    per_user = (
+        db_session.query(
+            func.coalesce(func.sum(activity.c.duration), 0).label("total_ms"),
+            func.count(func.distinct(func.date(activity.c.start_time))).label("days"),
+        )
+        .group_by(activity.c.user_id)
+        .subquery()
+    )
 
-
-# Cached months computed before this are recomputed (bookmarks stopped counting)
-MAU_DEFINITION_CHANGED = datetime(2026, 10, 15)
+    is_engaged = (per_user.c.total_ms >= ENGAGED_MIN_MS) | (
+        per_user.c.days >= ENGAGED_MIN_DAYS
+    )
+    active, engaged = db_session.query(
+        func.count(),
+        func.coalesce(func.sum(case((is_engaged, 1), else_=0)), 0),
+    ).one()
+    return MonthlyActiveUsers(active=active or 0, engaged=int(engaged or 0))
 
 
 def get_monthly_active_users(months=12):
@@ -1791,18 +1810,24 @@ def get_monthly_active_users(months=12):
                 # ended (and after the definition last changed); a mid-month
                 # value would otherwise stick forever
                 use_cache = cached.computed_at >= max(month_end, MAU_DEFINITION_CHANGED)
+            # Rows cached before engaged users existed have no engaged count
+            use_cache = use_cache and cached.engaged_users is not None
 
         if use_cache:
-            active_users = cached.active_users
+            counts = MonthlyActiveUsers(
+                active=cached.active_users, engaged=cached.engaged_users
+            )
         else:
-            # Compute and cache
-            active_users = _compute_active_users_for_month(month_start, month_end)
-            MonthlyActiveUsersCache.set_cached(db_session, year_month, active_users)
+            counts = _compute_active_users_for_month(month_start, month_end)
+            MonthlyActiveUsersCache.set_cached(
+                db_session, year_month, counts.active, counts.engaged
+            )
 
         monthly_data.append({
             "month": year_month,
             "month_label": month_start.strftime("%b %Y"),
-            "active_users": active_users,
+            "active_users": counts.active,
+            "engaged_users": counts.engaged,
         })
 
     # Reverse to show oldest first
@@ -1827,10 +1852,19 @@ def monthly_active_users_page():
     chart_bars = ""
     for m in monthly_data:
         height_px = int((m["active_users"] / max_users * max_bar_height) if max_users > 0 else 0)
+        engaged_px = int((m["engaged_users"] / max_users * max_bar_height) if max_users > 0 else 0)
+        casual = m["active_users"] - m["engaged_users"]
+        # Too short a segment clips the number; the tooltip and table have it
+        engaged_label = (
+            f'<span class="bar-engaged-value">{m["engaged_users"]}</span>'
+            if engaged_px >= 18 else ""
+        )
         chart_bars += f"""
             <div class="bar-container">
-                <div class="bar" style="height: {height_px}px;">
+                <div class="bar" style="height: {height_px}px;"
+                     title="{m['month_label']}: {m['engaged_users']} engaged, {casual} other">
                     <span class="bar-value">{m['active_users']}</span>
+                    <div class="bar-engaged" style="height: {engaged_px}px;">{engaged_label}</div>
                 </div>
                 <span class="bar-label">{m['month_label'][:3]}</span>
             </div>
@@ -1842,6 +1876,7 @@ def monthly_active_users_page():
         table_rows += f"""
             <tr>
                 <td>{m['month_label']}</td>
+                <td class="count engaged">{m['engaged_users']}</td>
                 <td class="count">{m['active_users']}</td>
             </tr>
 """
@@ -1901,16 +1936,43 @@ def monthly_active_users_page():
         .bar {{
             width: 70%;
             max-width: 40px;
-            background: linear-gradient(180deg, #3498db 0%, #2980b9 100%);
+            background: #aed6f1;
             border-radius: 4px 4px 0 0;
             position: relative;
             min-height: 2px;
             display: flex;
-            justify-content: center;
-            transition: height 0.3s ease;
+            flex-direction: column;
+            justify-content: flex-end;
+            align-items: center;
+            overflow: visible;
         }}
-        .bar:hover {{
-            background: linear-gradient(180deg, #5dade2 0%, #3498db 100%);
+        .bar-engaged {{
+            width: 100%;
+            background: #1f5f8b;
+            border-radius: 4px 4px 0 0;
+            display: flex;
+            justify-content: center;
+        }}
+        .bar-engaged-value {{
+            padding-top: 4px;
+            font-size: 10px;
+            font-weight: 600;
+            color: white;
+        }}
+        .legend {{
+            display: flex;
+            gap: 18px;
+            margin-top: 12px;
+            font-size: 12px;
+            color: #555;
+        }}
+        .legend-swatch {{
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 2px;
+            margin-right: 6px;
+            vertical-align: middle;
         }}
         .bar-value {{
             position: absolute;
@@ -1952,6 +2014,9 @@ def monthly_active_users_page():
         td.count {{
             font-weight: 600;
             color: #3498db;
+        }}
+        td.count.engaged {{
+            color: #1f5f8b;
         }}
         tr:hover {{
             background: #f8f9fa;
@@ -2001,6 +2066,10 @@ def monthly_active_users_page():
             <div class="chart">
 {chart_bars}
             </div>
+            <div class="legend">
+                <span><span class="legend-swatch" style="background: #1f5f8b;"></span>Engaged: 10+ minutes or 3+ days in the month</span>
+                <span><span class="legend-swatch" style="background: #aed6f1;"></span>Other active users</span>
+            </div>
         </div>
 
         <div class="table-section">
@@ -2009,7 +2078,8 @@ def monthly_active_users_page():
                 <thead>
                     <tr>
                         <th>Month</th>
-                        <th>Active Users</th>
+                        <th>Engaged Users</th>
+                        <th>All Active Users</th>
                     </tr>
                 </thead>
                 <tbody>
