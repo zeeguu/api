@@ -42,6 +42,8 @@ def test_engaged_users_have_ten_minutes_or_three_days(client):
 
 
 def test_page_shows_engaged_and_all_users(client):
+    client.get("/stats/monthly_active_users?months=2")
+    # second load serves the months the first one cached
     response = client.get("/stats/monthly_active_users?months=2")
     assert response.status_code == 200
     page = response.data.decode()

@@ -1756,6 +1756,10 @@ def _compute_active_users_for_month(month_start, month_end):
     return MonthlyActiveUsers(active=active or 0, engaged=int(engaged or 0))
 
 
+# Cached months computed before this are recomputed (bookmarks stopped counting)
+MAU_DEFINITION_CHANGED = datetime(2026, 10, 15)
+
+
 def get_monthly_active_users(months=12):
     """
     Get active user counts per month for the last N months.
