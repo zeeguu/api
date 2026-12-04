@@ -58,3 +58,4 @@ docs/particle_verb_detection.md
 # .claude/commands/) is deliberately not ignored, so it can still be committed.
 .claude/settings.local.json
 .claude/worktrees/
+**/.archlens/
