@@ -97,3 +97,15 @@ def test_session_cookie_is_secure_outside_debug(app, client):
         assert "Secure" not in response.headers["Set-Cookie"]
     finally:
         app.config["DEBUG"] = False
+
+
+def test_missing_or_unknown_session_is_a_401_not_a_sentry_error(client, monkeypatch):
+    import sentry_sdk
+
+    reported = []
+    monkeypatch.setattr(sentry_sdk, "capture_exception", reported.append)
+    client.delete_cookie("chocolatechip")
+
+    assert client.get("/validate").status_code == 401
+    assert client.get("/validate?session=no-such-session").status_code == 401
+    assert reported == []

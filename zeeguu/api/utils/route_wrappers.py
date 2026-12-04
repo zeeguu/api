@@ -1,6 +1,6 @@
 import functools
 import flask
-from werkzeug.exceptions import BadRequestKeyError
+from werkzeug.exceptions import BadRequestKeyError, HTTPException
 
 from zeeguu.logging import log
 from zeeguu.core.model.session import Session
@@ -58,7 +58,8 @@ def requires_session(view):
                 "session"
             ) or flask.request.cookies.get("chocolatechip")
             if not session_uuid:
-                raise KeyError("No session found")
+                print("-- No session found")
+                flask.abort(401)
 
             user_id, session_expiry_time = SESSION_CACHE.get(
                 session_uuid,
@@ -119,6 +120,11 @@ def requires_session(view):
             # but in any case, we should simply abort if this happens
             print("-- Missing session key, or some other Bad Request Error")
             flask.abort(401)
+
+        except HTTPException:
+            # Our own flask.abort(401) for a missing, unknown or expired session:
+            # an expected answer, not an error, so it stays out of Sentry.
+            raise
 
         except Exception as e:
             from sentry_sdk import capture_exception
