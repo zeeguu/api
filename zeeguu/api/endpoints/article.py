@@ -381,7 +381,21 @@ def detect_article_info():
             "exists": False,
         })
     except Exception as e:
+        from newspaper import ArticleException
+        from zeeguu.core.content_retriever.crawler_exceptions import (
+            FailedToParseWithReadabilityServer,
+            SkippedForLowQuality,
+        )
+
         log(f"detect_article_info failed for {url}: {e}")
+        # A page that cannot be downloaded or parsed is the user's 422. Anything
+        # else is our bug: still a 422 for the share flow, but reported.
+        if not isinstance(
+            e, (ArticleException, FailedToParseWithReadabilityServer, SkippedForLowQuality)
+        ):
+            from zeeguu.logging import print_and_log_to_sentry
+
+            print_and_log_to_sentry(e)
         flask.abort(422, "Could not parse article")
 
 
