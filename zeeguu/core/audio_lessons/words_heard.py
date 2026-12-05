@@ -59,6 +59,16 @@ def target_language_words(script: str) -> Counter:
     return words
 
 
+def lines_said_by(script: str, voice: str) -> list:
+    """The words of each line `voice` says in a written-out script, as
+    words_of() gives them: one list per line."""
+    return [
+        words_of(_TIMING.sub(" ", line.text))
+        for line in parse_script(script or "")
+        if line.voice == voice
+    ]
+
+
 def stored_dialogue(row) -> tuple:
     """
     The dialogue an A0 lesson was built around, as [(voice, text)], from what

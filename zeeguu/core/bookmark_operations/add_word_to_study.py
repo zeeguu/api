@@ -48,6 +48,7 @@ def add_word_to_study(
     context="",
     from_audio_lesson=False,
     translation_service=None,
+    direction=None,
 ):
     """
     Returns (bookmark, user_word, schedule). schedule is None when scheduling
@@ -67,8 +68,16 @@ def add_word_to_study(
 
     translation_service: who produced the translation (a TranslationService
     name); by default the learner (MANUAL) or the audio lesson.
+
+    direction: with from_audio_lesson, how the lesson taught it: Direction.SAY
+    (the learner says it) or Direction.UNDERSTAND (only the other person
+    does). "To understand" is given only to a word the lesson adds; "to say"
+    also to a word left alone, so a word an earlier lesson made "to
+    understand" is to say once a lesson has the learner say it. See
+    word_direction.py.
     """
     from zeeguu.core.model import Bookmark, Language, Meaning, TranslationService
+    from zeeguu.core.model.word_direction import Direction, DirectionSource
     from zeeguu.core.model.user_word import UserWord
     from zeeguu.core.model.user_word_interaction_history import UserWordInteractionHistory
 
@@ -87,6 +96,8 @@ def add_word_to_study(
             or existing.is_learned()
             or existing.study_choice is not None
         ):
+            if direction == Direction.SAY:
+                existing.set_direction(db_session, Direction.SAY, DirectionSource.LESSON)
             return None, existing, None
 
     user_word = UserWord.find_or_create(
@@ -133,12 +144,17 @@ def add_word_to_study(
     # only now, with the bookmark in place: a word left half-made by a failure
     # above keeps no preference, and the next lesson tries it again.
     user_word.choose(db_session, StudyChoice.STUDY)
+    if from_audio_lesson and direction:
+        user_word.set_direction(db_session, direction, DirectionSource.LESSON)
 
     schedule = FourLevelsPerWord.find_or_create(db_session, user_word)
     if schedule is None:
         return bookmark, user_word, None
 
     # Validation may have settled on another user_word for a corrected meaning.
+    # One the learner already had is not the lesson's to make "to understand".
+    if schedule.user_word is not user_word and direction == Direction.SAY:
+        schedule.user_word.set_direction(db_session, Direction.SAY, DirectionSource.LESSON)
     user_word = schedule.user_word
     if not from_audio_lesson:
         # Typed in again: start it over, as /add_custom_word always has.

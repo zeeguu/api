@@ -48,7 +48,7 @@ def test_reads_the_list_even_after_a_bracket_in_the_prose(monkeypatch):
         'The words said [slow] and asked for:\n[{"word": "kaffe", "translation": "coffee", "sentence": "En kaffe, tak."},'
         ' {"word": "tak", "translation": "thank you"}]',
     )
-    assert lesson_words.words_taught_to_say(_FAKE) == [
+    assert lesson_words.words_taught(_FAKE) == [
         ("kaffe", "coffee", "En kaffe, tak."),
         ("tak", "thank you", "tak"),
     ]
@@ -56,19 +56,19 @@ def test_reads_the_list_even_after_a_bracket_in_the_prose(monkeypatch):
 
 def test_an_empty_list_in_the_prose_is_not_the_answer(monkeypatch):
     _answering(monkeypatch, 'Not counted: [] -- the words: [{"word": "tak", "translation": "thank you"}]')
-    assert lesson_words.words_taught_to_say(_FAKE) == [("tak", "thank you", "tak")]
+    assert lesson_words.words_taught(_FAKE) == [("tak", "thank you", "tak")]
 
 
 def test_a_missing_translation_is_not_the_word_none(monkeypatch):
     _answering(monkeypatch, '[{"word": "hej", "translation": null, "sentence": null}]')
-    assert lesson_words.words_taught_to_say(_FAKE) == []
+    assert lesson_words.words_taught(_FAKE) == []
 
 
 def test_an_unreadable_answer_is_a_failure_not_an_empty_list(monkeypatch):
     # An empty list would count as done, and the lesson would never be tried again.
     _answering(monkeypatch, "[not json")
     with pytest.raises(lesson_words.UnreadableAnswer):
-        lesson_words.words_taught_to_say(_FAKE)
+        lesson_words.words_taught(_FAKE)
 
 
 class LessonWordsTest(ModelTestMixIn):
@@ -89,7 +89,7 @@ class LessonWordsTest(ModelTestMixIn):
         super().tearDown()
 
     def _taught(self, words):
-        self.monkeypatch.setattr(lesson_words, "words_taught_to_say", lambda dialogue: words)
+        self.monkeypatch.setattr(lesson_words, "words_taught", lambda dialogue: words)
 
     def _user_words(self):
         return {
@@ -187,7 +187,7 @@ class LessonWordsTest(ModelTestMixIn):
             calls.append(dialogue.id)
             return words
 
-        self.monkeypatch.setattr(lesson_words, "words_taught_to_say", taught)
+        self.monkeypatch.setattr(lesson_words, "words_taught", taught)
         return calls
 
     def test_completing_again_does_not_schedule_again(self):
@@ -213,7 +213,7 @@ class LessonWordsTest(ModelTestMixIn):
         def failing(dialogue):
             raise lesson_words.UnreadableAnswer("no list")
 
-        self.monkeypatch.setattr(lesson_words, "words_taught_to_say", failing)
+        self.monkeypatch.setattr(lesson_words, "words_taught", failing)
         first = self._lesson()
         self._complete(first)
         assert db.session.get(DailyAudioLesson, first.id).words_scheduled_at is None

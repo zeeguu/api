@@ -8,6 +8,7 @@ from wordstats import Word
 from zeeguu.core.bookmark_quality.fit_for_study import fit_given, unfit_reason
 from zeeguu.core.model import User, Meaning
 from zeeguu.core.model.study_choice import StudyChoice, UnfitReason
+from zeeguu.core.model.word_direction import Direction, DirectionSource
 from zeeguu.logging import log
 
 from zeeguu.core.model.db import db
@@ -38,7 +39,19 @@ class UserWord(db.Model):
     study_choice = db.Column(db.Enum(*StudyChoice.ALL))
     unfit_reason = db.Column(db.Enum(*UnfitReason.ALL))
 
+    # Practiced to say (NULL, as always) or only to understand, and who
+    # decided it; see word_direction.py.
+    direction = db.Column(db.Enum(*Direction.ALL))
+    direction_source = db.Column(db.Enum(*DirectionSource.ALL))
+
+    # Done studying it: set at the top level for this word and learner (see
+    # FourLevelsPerWord.top_level). What every "learned" query filters on.
     learned_time = db.Column(db.DateTime)
+    # When it was first learned to recognize (passed the top recognition
+    # level) and to produce (passed level 4 with a production answer). Kept
+    # both, whichever of them set learned_time.
+    learned_receptive_time = db.Column(db.DateTime)
+    learned_productive_time = db.Column(db.DateTime)
 
     level = db.Column(db.Integer)
 
@@ -85,6 +98,27 @@ class UserWord(db.Model):
 
     def add_new_exercise(self, exercise):
         self.exercise_log.append(exercise)
+
+    def is_to_understand(self):
+        return self.direction == Direction.UNDERSTAND
+
+    def set_direction(self, session, direction, source):
+        """Practice it to say or only to understand, as `source` decided.
+        The learner's choice stands against everything else; a lesson can make
+        a word "to say" but never takes "to say" back. Returns whether it
+        changed."""
+        if source != DirectionSource.LEARNER:
+            if self.direction_source == DirectionSource.LEARNER:
+                return False
+            if direction == Direction.UNDERSTAND and self.direction == Direction.SAY:
+                return False
+        if (self.direction, self.direction_source) == (direction, source):
+            return False
+        self.direction = direction
+        self.direction_source = source
+        if session:
+            session.add(self)
+        return True
 
     def should_be_studied(self):
         return self.fit_for_study and not self.is_learned()
@@ -277,10 +311,10 @@ class UserWord(db.Model):
             # only a production answer can learn it (see _may_learn_from): the
             # frontend must not celebrate a word that a recognition answer
             # leaves at level 4
-            from zeeguu.core.model.user_preference import UserPreference
+            from zeeguu.core.word_scheduling.basicSR.four_levels_per_word import MAX_LEVEL
 
             learning_needs_production = bool(
-                is_about_to_be_learned and UserPreference.practices_production(self.user)
+                is_about_to_be_learned and schedule.top_level() == MAX_LEVEL
             )
             # a clean answer now moves the word up a level (fast progression)
             fast_track = schedule.is_on_fast_track()
@@ -372,6 +406,9 @@ class UserWord(db.Model):
             ),
             "scheduling_reason": scheduling_reason,
             "days_until_practice": days_until_practice,
+            # "understand": practiced in recognition only (word_direction.py)
+            "direction": self.direction or Direction.SAY,
+            "direction_source": self.direction_source,
         }
 
         return result
