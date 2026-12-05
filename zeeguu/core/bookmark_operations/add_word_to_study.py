@@ -61,9 +61,12 @@ def add_word_to_study(
     learned or decided about -- lessons repeat earlier words on purpose, and
     must neither set them back to level 1 nor undo a "don't use in exercises"
     or "I know this". Returns (None, user_word, None) for a word left alone. A
-    word looked up once and never touched since is taken. Like a typed-in
-    word, it is scheduled even past the learner's "max words to practice":
-    the lesson just taught it, and the exercises after it should have it.
+    word looked up once and never touched since is taken. Unlike a typed-in
+    word it makes no study choice for the learner, so the quality checks
+    apply: a whole sentence or a two-letter word is added but not studied.
+    Like a typed-in word, it is scheduled even past the learner's "max words
+    to practice": the lesson just taught it, and the exercises after it
+    should have it.
 
     translation_service: who produced the translation (a TranslationService
     name); by default the learner (MANUAL) or the audio lesson.
@@ -128,11 +131,16 @@ def add_word_to_study(
     )
 
     user_word.preferred_bookmark = bookmark
-    # Chosen on purpose -- typed in, or taught by a lesson -- so the quality
-    # checks that hide looked-up words ("too short", ...) do not apply. Set
-    # only now, with the bookmark in place: a word left half-made by a failure
-    # above keeps no preference, and the next lesson tries it again.
-    user_word.choose(db_session, StudyChoice.STUDY)
+    # Set only now, with the bookmark in place: a word left half-made by a
+    # failure above keeps no choice, and the next lesson tries it again.
+    if from_audio_lesson:
+        # The lesson is not the learner: it makes no choice for them, so the
+        # quality checks ("too many words", "too short", ...) apply as to a
+        # looked-up word.
+        user_word.update_fit_for_study(db_session)
+    else:
+        # Typed in on purpose: the learner's choice lifts the quality checks.
+        user_word.choose(db_session, StudyChoice.STUDY)
 
     schedule = FourLevelsPerWord.find_or_create(db_session, user_word)
     if schedule is None:

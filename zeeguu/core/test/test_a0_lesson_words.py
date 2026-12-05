@@ -266,6 +266,27 @@ class LessonWordsTest(ModelTestMixIn):
         assert set(words) == {"kaffe", "tak"}
         assert all(BasicSRSchedule.find(w) for w in words.values())
 
+    def test_a_lesson_makes_no_study_choice_for_the_learner(self):
+        # The quality checks apply to a lesson's words as to looked-up ones:
+        # a whole sentence or a two-letter word is added but not studied.
+        from zeeguu.core.model.study_choice import UnfitReason
+        from zeeguu.core.word_scheduling import BasicSRSchedule
+
+        self._taught(
+            [
+                ("kaffe", "coffee", "En kaffe, tak."),
+                ("Nej, det er svært nu", "No, it is hard now", "Nej, det er svært nu"),
+                ("du", "you", "du"),
+            ]
+        )
+        assert lesson_words.schedule_words_from_lesson(db.session, self.user, self.dialogue) == 1
+        words = self._user_words()
+        assert all(w.study_choice is None for w in words.values())
+        assert BasicSRSchedule.find(words["kaffe"])
+        assert words["Nej, det er svært nu"].unfit_reason == UnfitReason.TOO_MANY_WORDS
+        assert words["du"].unfit_reason == UnfitReason.TOO_SHORT
+        assert not any(BasicSRSchedule.find(words[w]) for w in ("Nej, det er svært nu", "du"))
+
     def test_a_word_a_lesson_taught_records_the_lesson_as_its_translator(self):
         # Not MANUAL: the translation came from the lesson's LLM, not the learner
         from zeeguu.core.model import TranslationService
