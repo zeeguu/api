@@ -382,11 +382,15 @@ def test_the_settings_page_gets_each_step_in_seconds_and_times_at_the_learners_l
     assert [c["label"] for c in settings["repetition"]["choices"]] == [
         "each answer said once", "each answer said twice", "each answer said three times",
     ]
+    # short: for a pill under a heading that has the unit
+    assert [c["short"] for c in settings["answer_time"]["choices"]] == ["3–6", "4–8", "5–10", "6–12", "7–14"]
+    assert [c["short"] for c in settings["repetition"]["choices"]] == ["Once", "Twice", "Three times"]
 
     _set_level(logged_in_client.email, 0)
     settings = logged_in_client.get("/audio_lesson_settings")
     assert settings["a0"] is True
     assert settings["repetition"]["choices"][2]["label"] == "each new word comes back 5 times"
+    assert settings["repetition"]["choices"][2]["short"] == "5 times"
 
 
 def test_the_repetition_is_a_preference_the_learner_can_set(logged_in_client):
