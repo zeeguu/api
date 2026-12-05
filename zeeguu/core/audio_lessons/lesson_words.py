@@ -1,13 +1,14 @@
 """
-The words an A0 lesson taught the learner to say, scheduled for exercises once
-they have heard it.
+The words an A0 lesson taught the learner, scheduled for exercises once they
+have heard it.
 
 An A0 lesson teaches two kinds of words: those of the learner's own role, which
 they learn to SAY (said slowly, then asked for with "How do you say ...?"), and
-those of the other person, which they only learn to understand. The first kind
-goes on their study list, with the dialogue line it comes from as its context,
-so the exercises keep what the audio taught. See
-future-work/a0-audio-lessons.md in the docs repo.
+those of the other person, which they only learn to UNDERSTAND. Both go on
+their study list, with the dialogue line they come from as their context, so
+the exercises keep what the audio taught. A word only the other person says is
+practiced only to understand (#1043, word_direction.py): recognition, never
+production. See future-work/a0-audio-lessons.md in the docs repo.
 """
 
 import json
@@ -18,10 +19,13 @@ from zeeguu.logging import log
 
 _PROMPT = """Below is an audio lesson for an absolute beginner learning {target_language}. The Teacher speaks {source_language}.
 
-The lesson taught the learner to SAY some words or short chunks: the Teacher explained each one, it was said slowly (marked [slow]), and then the Teacher asked for it ("How do you say ...?"). List exactly those, each once, as the Teacher introduced them -- not the full sentences built from them later, and not the other person's lines, which the learner only had to understand.
+The lesson taught the learner new words or short chunks of two kinds:
+- to SAY: the Teacher explained each one, the learner's voice said it slowly (marked [slow]), and then the Teacher asked for it ("How do you say ...?");
+- to UNDERSTAND: the Teacher said what the other person was going to say and what it means, and the other person said it slowly (marked [slow]); the learner does not repeat it.
+List exactly those, of both kinds, each once, as the Teacher introduced them -- not the full sentences built from them later.
 
 For each, give:
-- "word": as the learner says it, in {target_language}, written exactly as in the script
+- "word": as it is said, in {target_language}, written exactly as in the script
 - "translation": what it means, in {source_language}, as short as the Teacher put it
 - "sentence": a line of the dialogue at the start of the lesson that contains the word exactly once, copied exactly without the speaker label and the [..] markers; if no dialogue line contains it, the word itself
 
@@ -59,7 +63,7 @@ def _text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
-def words_taught_to_say(dialogue):
+def words_taught(dialogue):
     """
     [(word, translation, sentence)] for an AudioLessonDialogue that builds on
     history. Raises UnreadableAnswer when the model's answer holds no list.
@@ -87,6 +91,33 @@ def words_taught_to_say(dialogue):
     return words
 
 
+def _contains(line, words):
+    n = len(words)
+    return any(line[i : i + n] == words for i in range(len(line) - n + 1))
+
+
+def direction_in(dialogue, word):
+    """
+    How the lesson taught `word`, from what each voice says in the script, not
+    from the model's word: Direction.UNDERSTAND when the other person says it
+    and the learner never does; Direction.SAY otherwise, also when the script
+    cannot tell (no learner voice recorded, the word in no line of either).
+    """
+    from zeeguu.core.audio_lessons.lesson_script.voices import other_voice
+    from zeeguu.core.audio_lessons.words_heard import lines_said_by, words_of
+    from zeeguu.core.model.word_direction import Direction
+
+    learner = dialogue.learner_character
+    words = words_of(word)
+    if not learner or not words:
+        return Direction.SAY
+    if any(_contains(line, words) for line in lines_said_by(dialogue.script, learner)):
+        return Direction.SAY
+    if any(_contains(line, words) for line in lines_said_by(dialogue.script, other_voice(learner))):
+        return Direction.UNDERSTAND
+    return Direction.SAY
+
+
 def _context_for(word, sentence, language):
     """The dialogue line if the word is in it exactly once, else the word on its
     own, else None. Decided before anything is created: what add_word_to_study
@@ -107,13 +138,15 @@ def _context_for(word, sentence, language):
 
 def schedule_words_from_lesson(db_session, user, dialogue):
     """
-    Put the words the lesson taught the learner to say on their study list.
-    Words they already have are left as they are. Returns how many were added.
+    Put the words the lesson taught on the learner's study list, each to say
+    or only to understand (direction_in). Words they already have are left as
+    they are, except that one the learner now says becomes "to say". Returns
+    how many were added.
     """
     from zeeguu.core.bookmark_operations.add_word_to_study import add_word_to_study
 
     added = 0
-    for word, translation, sentence in words_taught_to_say(dialogue):
+    for word, translation, sentence in words_taught(dialogue):
         context = _context_for(word, sentence, dialogue.language)
         if context is None:
             log(f"[lesson_words] dialogue {dialogue.id}: '{word}' not found in '{sentence}', skipped")
@@ -128,6 +161,7 @@ def schedule_words_from_lesson(db_session, user, dialogue):
                 dialogue.teacher_language.code,
                 context,
                 from_audio_lesson=True,
+                direction=direction_in(dialogue, word),
             )
             if result[2] is not None:
                 added += 1

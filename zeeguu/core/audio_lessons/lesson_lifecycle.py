@@ -184,7 +184,7 @@ def update_lesson_state_for_user(user, lesson_id, state_data):
         # only the first: the job does each lesson once, and catches up on
         # earlier ones whose run failed.
         if action == "complete":
-            _schedule_words_taught_to_say(lesson, user)
+            _schedule_lesson_words(lesson, user)
 
         return {
             "message": "Lesson state updated successfully",
@@ -207,10 +207,10 @@ def update_lesson_state_for_user(user, lesson_id, state_data):
         }
 
 
-def _schedule_words_taught_to_say(lesson, user):
+def _schedule_lesson_words(lesson, user):
     """
     After a lesson built on the learner's history (A0) is heard to the end,
-    the words it taught them to say go on their study list (once per
+    the words it taught go on their study list (once per
     lesson; see lesson_words.schedule_words_after_lesson) -- in the
     background (a model call takes seconds), and never in the way of the
     lesson being marked complete.
@@ -226,7 +226,7 @@ def _schedule_words_taught_to_say(lesson, user):
         try:
             run_in_background(schedule_words_after_lesson, user.id, lesson.id)
         except Exception as e:
-            log(f"[schedule_words_taught_to_say] lesson {lesson.id}: {e}")
+            log(f"[schedule_lesson_words] lesson {lesson.id}: {e}")
 
 
 def _progress_words_from_completed_lesson(lesson, user):
