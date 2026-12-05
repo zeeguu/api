@@ -284,28 +284,52 @@ def _values(a0, tuning):
     return prompt_values(tuning, DEFAULT_LESSON_MINUTES) if a0 else shared_lesson_values(tuning)
 
 
-def answer_time_label(level, a0) -> str:
+def answer_time_short(level, a0) -> str:
+    """The seconds the learner has to answer, as a range: "5–10"."""
     from zeeguu.core.audio_lessons.lesson_script.time_to_answer import time_to_answer
 
     values = _values(a0, LessonTuning(pace=-level))
     short, long = time_to_answer(_SHORTEST_ANSWER, values), time_to_answer(_LONGEST_ANSWER[a0], values)
-    return f"{short}–{long} seconds"
+    return f"{short}–{long}"
+
+
+def answer_time_label(level, a0) -> str:
+    return f"{answer_time_short(level, a0)} seconds"
+
+
+def _repetitions(level, a0) -> str:
+    values = _values(a0, LessonTuning(repetition=-level))
+    if a0:
+        return f"{values['recalls_to_say']} times"
+    return _TIMES[values["answer_repeats"]]
+
+
+def repetition_short(level, a0) -> str:
+    """How often, alone: "Twice", "5 times"."""
+    text = _repetitions(level, a0)
+    return text[0].upper() + text[1:]
 
 
 def repetition_label(level, a0) -> str:
-    values = _values(a0, LessonTuning(repetition=-level))
     if a0:
-        return f"each new word comes back {values['recalls_to_say']} times"
-    return f"each answer said {_TIMES[values['answer_repeats']]}"
+        return f"each new word comes back {_repetitions(level, a0)}"
+    return f"each answer said {_repetitions(level, a0)}"
 
 
 def setting_choices(a0) -> dict:
-    """{setting: [{value, label}]}, the steps in order, as strings like the
-    preferences: what the settings page offers."""
+    """{setting: [{value, label, short}]}, the steps in order, as strings like
+    the preferences: what the settings page offers. label says it whole ("5–10
+    seconds"), short fits a pill whose heading has the unit ("5–10")."""
     repetition = REPETITION_CHOICES if a0 else ABOVE_A0_REPETITION_CHOICES
     return {
-        "answer_time": [{"value": str(l), "label": answer_time_label(l, a0)} for l in ANSWER_TIME_CHOICES],
-        "repetition": [{"value": str(l), "label": repetition_label(l, a0)} for l in repetition],
+        "answer_time": [
+            {"value": str(l), "label": answer_time_label(l, a0), "short": answer_time_short(l, a0)}
+            for l in ANSWER_TIME_CHOICES
+        ],
+        "repetition": [
+            {"value": str(l), "label": repetition_label(l, a0), "short": repetition_short(l, a0)}
+            for l in repetition
+        ],
     }
 
 
