@@ -68,9 +68,11 @@ class AudioLessonDialogue(db.Model):
     deprecated_at = Column(DateTime, nullable=True)
 
     # A0 dialogues: the learner's tuning levels the lesson was written with
-    # ({"pace", "repetition", "length"}, each -2..+2; lesson_tuning.py). The
-    # feedback rows they come from can still change afterwards, so the study
-    # reads what a lesson was made with here. NULL for other dialogues.
+    # ({"pace", "repetition", "length"}, each -2..+2; lesson_tuning.py), the
+    # length asked for ("minutes") and, from Dec 2026, how many exchanges of
+    # the situation its dialogue was asked for ("exchanges"). The feedback
+    # rows they come from can still change afterwards, so the study reads
+    # what a lesson was made with here. NULL for other dialogues.
     tuning = Column(JSON, nullable=True)
 
     # A0 dialogues: the character the learner played ("man" / "woman") and the

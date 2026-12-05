@@ -10,7 +10,9 @@ import pytest
 from zeeguu.core.audio_lessons.lesson_tuning import (
     LessonTuning,
     default_lesson_minutes,
+    exchanges_for,
     is_valid,
+    lines_for,
     lesson_minutes_after,
     prompt_values,
     tuning_from,
@@ -234,3 +236,16 @@ def test_a_pace_answer_moves_the_time_to_answer_a_step_within_the_choices():
     assert answer_time_after(0, "faster") == -1
     assert answer_time_after(-2, "slower") == 2  # already the most time
     assert answer_time_after(1, "just_right") == -1
+
+
+# How far an A0 lesson's situation goes (exchanges_for)
+
+def test_with_nothing_to_review_a_longer_lesson_goes_further_into_the_situation():
+    assert [exchanges_for(minutes) for minutes in (5, 10, 15, 20, 25)] == [1, 2, 3, 3, 3]
+
+
+def test_the_review_of_what_is_due_takes_the_time_of_the_extension():
+    assert exchanges_for(15, lines_for(5)) == 2
+    assert exchanges_for(15, lines_for(10)) == 1
+    # However much is due, the lesson still has its one exchange.
+    assert exchanges_for(5, lines_for(25)) == 1

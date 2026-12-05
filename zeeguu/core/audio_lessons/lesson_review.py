@@ -28,10 +28,10 @@ from zeeguu.core.audio_lessons.lesson_script.challenges import challenge_lines
 FIRST_INTERVAL_DAYS = 1
 
 
-def due_challenges(heard, learner, now=None):
+def due_challenges(heard, learner, now=None, only_due=False):
     """
     The challenges of the earlier lessons, as (challenge id, Challenge), most
-    overdue first. Only those answered in the learner's current voice: in
+    overdue first; only_due: only those at or past their interval. Only those answered in the learner's current voice: in
     many languages a learner's words depend on their gender, so a challenge
     answered as a woman is not asked of the same learner as a man.
     """
@@ -56,12 +56,23 @@ def due_challenges(heard, learner, now=None):
     # One challenge per answer: several lessons ask for "Tak.", and a review
     # asks for it once, the most overdue of them.
     due, answers = [], set()
-    for _, challenge_id, challenge in candidates:
+    for (ratio, _), challenge_id, challenge in candidates:
         answer = challenge.answer.text.strip().lower()
         if answer not in answers:
             answers.add(answer)
-            due.append((challenge_id, challenge))
+            if not only_due or ratio >= 1:
+                due.append((challenge_id, challenge))
     return due
+
+
+def due_lines(heard, values, learner, now=None):
+    """How many voice lines the review of what is due takes: the challenges
+    at or past their interval, not those a long lesson would add anyway. How
+    far a lesson's situation goes depends on it (lesson_tuning.exchanges_for)."""
+    return sum(
+        len(challenge_lines(challenge, values))
+        for _, challenge in due_challenges(heard, learner, now, only_due=True)
+    )
 
 
 def choose(heard, lines_needed, values, learner, now=None):

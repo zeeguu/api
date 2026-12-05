@@ -45,6 +45,7 @@ class GeneratedScript:
     marked: Optional[str] = None  # a script on a marked prompt as the model wrote it, with markers (lesson_script)
     reviewed: tuple = ()  # ids of the earlier lessons' challenges it reviews, in order (lesson_review.py)
     challenges: tuple = ()  # its own challenges, for later lessons to review (lesson_script.challenges)
+    exchanges: Optional[int] = None  # an A0 lesson: how many exchanges its dialogue was asked for (lesson_tuning.exchanges_for)
 
 
 _PROMPT_VERSION = re.compile(r"-(v\d+)$")
@@ -580,9 +581,11 @@ def generate_dialogue_script(
     if builds_on_history(cefr_level):
         # One prompt for topics and situations: at A0 a topic is a situation
         # where people talk about it.
+        from zeeguu.core.audio_lessons import lesson_review
         from zeeguu.core.audio_lessons.lesson_tuning import (
             LessonTuning,
             default_lesson_minutes,
+            exchanges_for,
             prompt_values,
         )
 
@@ -590,10 +593,16 @@ def generate_dialogue_script(
         heard = heard or []
         tuning = tuning or LessonTuning()
         learner_role = (learner_character or MAN).capitalize()
-        dialogue = _dialogue_for_beginner(
-            origin_language, translation_language, suggestion, heard, learner_role
+        minutes = lesson_minutes or default_lesson_minutes(10)
+        values = prompt_values(tuning, minutes)
+        # The longer the lesson, the further its situation goes, unless the
+        # review of what is due takes the time.
+        exchanges = exchanges_for(
+            minutes, lesson_review.due_lines(heard, values, learner_role.lower())
         )
-        values = prompt_values(tuning, lesson_minutes or default_lesson_minutes(10))
+        dialogue = _dialogue_for_beginner(
+            origin_language, translation_language, suggestion, heard, learner_role, exchanges
+        )
         prompt = get_prompt_template(prompt_file).format(
             **common,
             **values,
@@ -609,6 +618,7 @@ def generate_dialogue_script(
             dialogue=dialogue_lines(dialogue.script),
             heard=heard,
             learner=learner_role.lower(),
+            exchanges=exchanges,
         )
     else:
         dialogue = None
@@ -640,6 +650,7 @@ def generate_dialogue_script(
         return title, GeneratedScript(
             script, model_name, prompt_version_of(prompt_file), dialogue, marked, reviewed,
             tuple(challenges(marked, a0["learner"])) if marked and a0 else (),  # reviewed by later A0 lessons only
+            a0["exchanges"] if a0 else None,
         )
 
     except Exception as e:
@@ -813,7 +824,16 @@ MARKED_PROMPTS = {SITUATION_LESSON_PROMPT, TOPIC_LESSON_PROMPT}
 # for at least 12 challenges.
 MIN_MARKED_ANSWERS = 8
 
-A0_DIALOGUE_PROMPT = "a0_dialogue--natural_exchange-v1.txt"
+# v2 is asked how far the situation goes (lesson_tuning.exchanges_for): v1
+# wrote one exchange whatever the length, so a longer lesson only had more
+# review, and a first one, with nothing to review, the same few words for
+# ten minutes (zeeguu/api#1042).
+A0_DIALOGUE_PROMPT = "a0_dialogue--natural_exchange-v2.txt"
+
+# The steps of the situation, as the dialogue prompt asks for them:
+# "Write the first two steps of the situation".
+_STEPS = {1: "step", 2: "two steps", 3: "three steps"}
+
 
 
 def dialogue_lines(script):
@@ -821,7 +841,7 @@ def dialogue_lines(script):
     return tuple((line.voice, line.text) for line in parse_script(script or "") if line.voice in PEOPLE)
 
 
-def _dialogue_for_beginner(origin_language, translation_language, suggestion, heard, learner_role):
+def _dialogue_for_beginner(origin_language, translation_language, suggestion, heard, learner_role, exchanges=1):
     """
     The dialogue a beginner's lesson is built around, written on its own.
 
@@ -831,6 +851,8 @@ def _dialogue_for_beginner(origin_language, translation_language, suggestion, he
     had to drill, and kept tacking those on ("Goddag." / "Jeg forstår lidt." /
     "Værsgo."). Asked for alone, 5 of 5 were exchanges as they really happen.
     The lesson is then written around this dialogue and may not change it.
+    exchanges: how many steps of the situation it goes through
+    (lesson_tuning.exchanges_for), each of two to six lines.
     Returned as a GeneratedScript, so the model that wrote it is recorded too
     (AudioLessonDialogue.dialogue_ai_generator).
     """
@@ -863,19 +885,21 @@ def _dialogue_for_beginner(origin_language, translation_language, suggestion, he
         known_words=known_words,
         earlier_lessons=earlier_lessons,
         learner=learner_role.lower(),
+        steps=_STEPS[exchanges],
     )
     dialogue, model_name = generate_script_in_languages(
         prompt,
         target_language=origin_language,
         source_language=translation_language,
         context=f"A0 dialogue '{suggestion}'",
-        max_tokens=500,
+        max_tokens=500 * exchanges,
         short_lines=True,
     )
     # The lesson around it may not change it, so it is checked here: only the
     # speakers' lines (a preamble like "Here is the dialogue:" is dropped), and
-    # 2 to 6 of them. Fewer, or more, means the model did not write what was
-    # asked -- possibly cut off -- and the lesson is not built on it.
+    # 2 to 6 of them per step asked for. Fewer than 2, or more, means the model
+    # did not write what was asked -- possibly cut off -- and the lesson is not
+    # built on it. A situation that ends before its last step may be shorter.
     lines = []
     for line in dialogue.splitlines():
         # **Woman:** and WOMAN: are the same speaker as Woman:
@@ -886,9 +910,9 @@ def _dialogue_for_beginner(origin_language, translation_language, suggestion, he
             # Text after the dialogue has started that is not a speaker's line:
             # a lost turn or a comment. Not dropped silently.
             raise Exception(f"A0 dialogue for '{suggestion}' has a line that is not a speaker's: {line.strip()[:120]!r}")
-    if not 2 <= len(lines) <= 6:
+    if not 2 <= len(lines) <= 6 * exchanges:
         raise Exception(
-            f"A0 dialogue for '{suggestion}' has {len(lines)} lines, not 2-6: "
+            f"A0 dialogue for '{suggestion}' has {len(lines)} lines, not 2-{6 * exchanges}: "
             f"{dialogue.strip()[:300]!r}"
         )
     return GeneratedScript(
