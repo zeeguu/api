@@ -526,7 +526,13 @@ class DailyLessonGenerator:
         if tuning is not None:
             # "minutes" is the length asked for; "length" stays for the study,
             # which reads the lessons written before length was a setting.
-            dialogue.tuning = {**lesson_tuning.as_dict(tuning), "minutes": lesson_minutes}
+            # "exchanges" is how far its situation was asked to go
+            # (lesson_tuning.exchanges_for), so lessons can be compared by it.
+            dialogue.tuning = {
+                **lesson_tuning.as_dict(tuning),
+                "minutes": lesson_minutes,
+                "exchanges": generated.exchanges,
+            }
         db.session.add(dialogue)
         db.session.flush()  # Get the ID
         # Its challenges, for later lessons to review; and what it reviews, so the

@@ -329,6 +329,13 @@ def test_a_lesson_long_enough_reviews_nothing():
     assert lesson_review.choose([_lesson(1, 3)], 0, VALUES, "woman", NOW) == []
 
 
+def test_only_what_is_due_counts_as_review_that_takes_the_time():
+    # Heard three days ago, never reviewed: due. Heard two hours ago: not yet.
+    assert lesson_review.due_lines([_lesson(1, 3)], VALUES, "woman", NOW) > 0
+    assert lesson_review.due_lines([_lesson(1, 2 / 24)], VALUES, "woman", NOW) == 0
+    assert lesson_review.due_lines([], VALUES, "woman", NOW) == 0
+
+
 def test_a_lesson_without_challenges_offers_nothing():
     empty = HeardLesson("Old", Counter(), None, 9, NOW - timedelta(days=50))
     assert lesson_review.due_challenges([empty], "woman", NOW) == []

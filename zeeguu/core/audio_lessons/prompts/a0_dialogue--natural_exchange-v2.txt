@@ -1,0 +1,14 @@
+Write a short dialogue in {target_language} for an audio lesson for an absolute beginner.
+
+Situation: "{suggestion}"
+
+Picture how this really happens, step by step: who speaks first, and why; what the other person answers; and what happens next, as when you first order a coffee and then pay for it. Write the first {steps} of the situation, as one conversation between a man and a woman, the way native speakers would have it: each line is a natural answer to the line before. Each step has as many lines as it really has: two to six. A later step follows from the one before it, as it would in real life; if the situation really ends sooner, end the dialogue there rather than add a step. Keep it as simple as a natural exchange allows, because the learner will learn all of it: a longer dialogue is more of the situation, never longer lines.
+
+{known_words}
+{earlier_lessons}
+
+Both speakers are adults. If they have names, the man's is a man's name and the woman's a woman's.
+
+The learner plays the {learner}: the person the situation is about (the customer, the guest, the one who does not understand). Keep their lines short, because they will learn to say them; the other person may speak as they naturally would, because the learner only needs to understand them.
+
+Output only the dialogue, one line per speaker, as "Man: ..." and "Woman: ...". Do not label or separate the steps.
