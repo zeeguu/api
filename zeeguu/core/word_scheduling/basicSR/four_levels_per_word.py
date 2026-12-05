@@ -5,6 +5,7 @@ import sqlalchemy
 
 from ...model import UserWord
 from ...model.exercise_outcome import ExerciseOutcome
+from ...model.word_direction import UNDERSTAND_TOP_LEVEL
 
 MAX_LEVEL = 4
 
@@ -39,10 +40,16 @@ class FourLevelsPerWord(BasicSRSchedule):
     def __init__(self, user_word=None, user_word_id=None):
         super(FourLevelsPerWord, self).__init__(user_word, user_word_id)
 
+    def top_level(self):
+        """The level whose last step learns the word: 4, or for a word only to
+        understand the top recognition level (word_direction.py), so it never
+        gets to the production exercises of level 4."""
+        return UNDERSTAND_TOP_LEVEL if self.user_word.is_to_understand() else MAX_LEVEL
+
     def is_about_to_be_learned(self):
-        # at level 4, the next correct answer learns the word if the word has
-        # reached the longest interval, or (on the fast track) if it is clean
-        return self.user_word.level == MAX_LEVEL and (
+        # at the top level, the next correct answer learns the word if the word
+        # has reached the longest interval, or (on the fast track) if it is clean
+        return self.user_word.level >= self.top_level() and (
             self.cooling_interval == self.MAX_INTERVAL or self.is_on_fast_track()
         )
 
@@ -59,13 +66,14 @@ class FourLevelsPerWord(BasicSRSchedule):
 
         For a learner who practices production, "learned" means they can
         produce the word, so only a production answer counts. A learner who
-        chose recognition-only practice learns words by recognizing them.
+        chose recognition-only practice learns words by recognizing them, and
+        so does every learner a word that is only to understand.
         See docs/future-work/exercise-selection-from-reading-evidence.md, §5.
         """
         from zeeguu.core.model.exercise_source import ExerciseSource
         from zeeguu.core.model.user_preference import UserPreference
 
-        if source in ExerciseSource.PRODUCTION:
+        if source in ExerciseSource.PRODUCTION or self.user_word.is_to_understand():
             return True
         return not UserPreference.practices_production(self.user_word.user)
 
@@ -77,6 +85,7 @@ class FourLevelsPerWord(BasicSRSchedule):
             exercise_time = datetime.now()
 
         level_before_this_exercises = self.user_word.level
+        top_level = self.top_level()
         min_delay = MINIMUM_COOLING_INTERVAL
         moved_up = False
 
@@ -89,7 +98,7 @@ class FourLevelsPerWord(BasicSRSchedule):
             clean_and_fast = (
                 outcome == ExerciseOutcome.CORRECT and self.is_on_fast_track()
             )
-            would_learn = level_before_this_exercises >= MAX_LEVEL and (
+            would_learn = level_before_this_exercises >= top_level and (
                 clean_and_fast or self.cooling_interval == self.MAX_INTERVAL
             )
             if would_learn and not self._may_learn_from(source):
@@ -97,7 +106,7 @@ class FourLevelsPerWord(BasicSRSchedule):
                 # as it was, so the next production answer learns it.
                 new_cooling_interval = self.cooling_interval
             elif clean_and_fast or self.cooling_interval == self.MAX_INTERVAL:
-                if level_before_this_exercises < MAX_LEVEL:
+                if level_before_this_exercises < top_level:
                     self.user_word.level = level_before_this_exercises + 1
                     db_session.add(self.user_word)
                     moved_up = True
