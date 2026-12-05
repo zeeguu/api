@@ -3,8 +3,8 @@ Which way a user word is practiced (#1043), and who decided it.
 
 - SAY: recognition and production, all four levels, as every word always was.
 - UNDERSTAND: recognition only. The word stops at the top recognition level
-  (UNDERSTAND_TOP_LEVEL) and counts as learned there: the level-4 exercises
-  are the production ones (ExerciseSource.PRODUCTION).
+  (four_levels_per_word.TOP_RECOGNITION_LEVEL) and counts as learned there:
+  the level-4 exercises are the production ones (ExerciseSource.PRODUCTION).
 
 user_word.direction NULL means SAY: a word nobody decided about.
 
@@ -32,8 +32,3 @@ class DirectionSource:
 
     ALL = (LESSON, CHECK, LEARNER)
 
-
-# The top level with no production exercise: the web's level-4 exercises are
-# exactly ExerciseSource.PRODUCTION; levels 1-3 show or play the learned word
-# (or offer it among options) and never ask the learner to come up with it.
-UNDERSTAND_TOP_LEVEL = 3
