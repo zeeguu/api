@@ -44,7 +44,14 @@ class UserWord(db.Model):
     direction = db.Column(db.Enum(*Direction.ALL))
     direction_source = db.Column(db.Enum(*DirectionSource.ALL))
 
+    # Done studying it: set at the top level for this word and learner (see
+    # FourLevelsPerWord.top_level). What every "learned" query filters on.
     learned_time = db.Column(db.DateTime)
+    # When it was first learned to recognize (passed the top recognition
+    # level) and to produce (passed level 4 with a production answer). Kept
+    # both, whichever of them set learned_time.
+    learned_receptive_time = db.Column(db.DateTime)
+    learned_productive_time = db.Column(db.DateTime)
 
     level = db.Column(db.Integer)
 
@@ -304,12 +311,10 @@ class UserWord(db.Model):
             # only a production answer can learn it (see _may_learn_from): the
             # frontend must not celebrate a word that a recognition answer
             # leaves at level 4
-            from zeeguu.core.model.user_preference import UserPreference
+            from zeeguu.core.word_scheduling.basicSR.four_levels_per_word import MAX_LEVEL
 
             learning_needs_production = bool(
-                is_about_to_be_learned
-                and not self.is_to_understand()
-                and UserPreference.practices_production(self.user)
+                is_about_to_be_learned and schedule.top_level() == MAX_LEVEL
             )
             # a clean answer now moves the word up a level (fast progression)
             fast_track = schedule.is_on_fast_track()

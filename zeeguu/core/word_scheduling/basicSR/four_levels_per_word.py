@@ -5,9 +5,13 @@ import sqlalchemy
 
 from ...model import UserWord
 from ...model.exercise_outcome import ExerciseOutcome
-from ...model.word_direction import UNDERSTAND_TOP_LEVEL
 
 MAX_LEVEL = 4
+# The top level with no production exercise: the web's level-4 exercises are
+# exactly ExerciseSource.PRODUCTION; levels 1-3 show or play the learned word
+# (or offer it among options) and never ask the learner to come up with it.
+# Passing it is "learned receptively" (learned_receptive_time).
+TOP_RECOGNITION_LEVEL = 3
 
 # Minimum delay before a word reappears in exercises.
 # This gives users a clean "session complete" feeling instead of
@@ -41,10 +45,25 @@ class FourLevelsPerWord(BasicSRSchedule):
         super(FourLevelsPerWord, self).__init__(user_word, user_word_id)
 
     def top_level(self):
-        """The level whose last step learns the word: 4, or for a word only to
-        understand the top recognition level (word_direction.py), so it never
-        gets to the production exercises of level 4."""
-        return UNDERSTAND_TOP_LEVEL if self.user_word.is_to_understand() else MAX_LEVEL
+        """The level whose last step learns the word (sets learned_time): 4,
+        passed with a production answer, for a learner who practices
+        production; otherwise the top recognition level, so the word never
+        waits for production exercises that do not come. That is a word only
+        to understand (word_direction.py), and every word of a learner who
+        practices recognition only (UserPreference.practices_production: their
+        practice style, or A0, whose sessions are listening only).
+
+        TODO: a word learned receptively stays learned when the learner turns
+        production on later; whether it comes back for production is still to
+        be decided (#1043).
+        """
+        from zeeguu.core.model.user_preference import UserPreference
+
+        if self.user_word.is_to_understand() or not UserPreference.practices_production(
+            self.user_word.user
+        ):
+            return TOP_RECOGNITION_LEVEL
+        return MAX_LEVEL
 
     def is_about_to_be_learned(self):
         # at the top level, the next correct answer learns the word if the word
@@ -65,17 +84,13 @@ class FourLevelsPerWord(BasicSRSchedule):
         """Whether an answer from this exercise type can mark the word learned.
 
         For a learner who practices production, "learned" means they can
-        produce the word, so only a production answer counts. A learner who
-        chose recognition-only practice learns words by recognizing them, and
-        so does every learner a word that is only to understand.
+        produce the word, so only a production answer counts. A word learned
+        at the top recognition level is learned by recognizing it.
         See docs/future-work/exercise-selection-from-reading-evidence.md, §5.
         """
         from zeeguu.core.model.exercise_source import ExerciseSource
-        from zeeguu.core.model.user_preference import UserPreference
 
-        if source in ExerciseSource.PRODUCTION or self.user_word.is_to_understand():
-            return True
-        return not UserPreference.practices_production(self.user_word.user)
+        return source in ExerciseSource.PRODUCTION or self.top_level() < MAX_LEVEL
 
     def update_schedule(
         self, db_session, correctness, exercise_time: datetime = None, outcome=None, source=None
@@ -108,6 +123,9 @@ class FourLevelsPerWord(BasicSRSchedule):
             elif clean_and_fast or self.cooling_interval == self.MAX_INTERVAL:
                 if level_before_this_exercises < top_level:
                     self.user_word.level = level_before_this_exercises + 1
+                    if level_before_this_exercises == TOP_RECOGNITION_LEVEL:
+                        # passed the top recognition level on the way to 4
+                        self.mark_learned_receptively()
                     db_session.add(self.user_word)
                     moved_up = True
 
@@ -125,7 +143,7 @@ class FourLevelsPerWord(BasicSRSchedule):
                     # (otherwise the new exercise type can be done the same day)
 
                 else:
-                    self.set_meaning_as_learned(db_session)
+                    self.set_meaning_as_learned(db_session, productively=top_level == MAX_LEVEL)
                     from zeeguu.core import events
                     user_id = self.user_word.user.id
                     events.word_learned.send(None, user_id=user_id, db_session=db_session)

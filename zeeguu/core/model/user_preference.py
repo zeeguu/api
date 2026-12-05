@@ -233,14 +233,23 @@ class UserPreference(db.Model):
     @classmethod
     def practices_production(cls, user: User):
         """Whether the learner's practice includes producing words, not only
-        recognizing them: from the grid when one is saved, otherwise from the
-        families. Unset families mean all of them, as in the web.
+        recognizing them: never at A0, otherwise from the grid when one is
+        saved, else from the families. Unset families mean all of them, as in
+        the web.
 
         Remembered on the user object for the rest of the request: a word list
         asks it for every word about to be learned."""
         cached = getattr(user, "_practices_production", None)
         if cached is not None:
             return cached
+        # An A0 learner's sessions are listening only, whatever the practice
+        # style (web: assignBookmarksToA0Exercises gives every word
+        # Listen_L2W_choose_L1W): no production answer ever comes.
+        from zeeguu.core.audio_lessons.lesson_tuning import learner_is_a0
+
+        if user.learned_language is not None and learner_is_a0(user):
+            user._practices_production = False
+            return False
         grid = PracticeGrid.parse(cls._newest_value(user, cls.PRACTICE_GRID))
         if grid is not None:
             user._practices_production = grid.practices_production()

@@ -16,7 +16,7 @@ from zeeguu.core.model.audio_lesson_dialogue import AudioLessonDialogue
 from zeeguu.core.model.language import Language
 from zeeguu.core.model.meaning import Meaning
 from zeeguu.core.model.user_word import UserWord
-from zeeguu.core.model.word_direction import Direction, DirectionSource, UNDERSTAND_TOP_LEVEL
+from zeeguu.core.model.word_direction import Direction, DirectionSource
 from zeeguu.core.test.model_test_mixin import ModelTestMixIn
 from zeeguu.core.test.rules.bookmark_rule import BookmarkRule
 from zeeguu.core.test.rules.exercise_rule import ExerciseRule
@@ -25,6 +25,7 @@ from zeeguu.core.test.rules.outcome_rule import OutcomeRule
 from zeeguu.core.test.rules.scheduler_rule import SchedulerRule
 from zeeguu.core.test.rules.user_rule import UserRule
 from zeeguu.core.word_scheduling import BasicSRSchedule
+from zeeguu.core.word_scheduling.basicSR.four_levels_per_word import TOP_RECOGNITION_LEVEL
 
 # As `script` stores it: the roles already relabeled as voices. The learner is
 # the Man; the Woman is the waiter.
@@ -206,10 +207,10 @@ class UnderstandSchedulingTest(ModelTestMixIn):
         bookmark = self._word(Direction.UNDERSTAND)
         day = datetime.now()
         levels = []
-        for _ in range(UNDERSTAND_TOP_LEVEL - 1):
+        for _ in range(TOP_RECOGNITION_LEVEL - 1):
             levels.append(self._answer(bookmark, day).level)
             day += ONE_DAY_LATER
-        assert levels[-1] == UNDERSTAND_TOP_LEVEL
+        assert levels[-1] == TOP_RECOGNITION_LEVEL
 
         schedule = SchedulerRule(bookmark.user_word.get_scheduler(), bookmark.user_word, db.session).schedule
         assert schedule.is_about_to_be_learned()
@@ -220,7 +221,7 @@ class UnderstandSchedulingTest(ModelTestMixIn):
         user_word = self._answer(bookmark, day)
         assert user_word.is_learned()
         # it never got to level 4, the only level with production exercises
-        assert max(levels + [user_word.level]) == UNDERSTAND_TOP_LEVEL
+        assert max(levels + [user_word.level]) == TOP_RECOGNITION_LEVEL
 
     def test_a_word_to_understand_learns_slowly_too_without_fast_progression(self):
         self.user.is_dev = False
@@ -228,11 +229,11 @@ class UnderstandSchedulingTest(ModelTestMixIn):
         db.session.commit()
         bookmark = self._word(Direction.UNDERSTAND)
         day = datetime.now()
-        for _ in range(3 * UNDERSTAND_TOP_LEVEL + 3):
+        for _ in range(3 * TOP_RECOGNITION_LEVEL + 3):
             user_word = self._answer(bookmark, day)
             if user_word.is_learned():
                 break
-            assert user_word.level <= UNDERSTAND_TOP_LEVEL
+            assert user_word.level <= TOP_RECOGNITION_LEVEL
             day += timedelta(days=2, seconds=1)
         assert user_word.is_learned()
 
@@ -248,3 +249,87 @@ class UnderstandSchedulingTest(ModelTestMixIn):
         assert not user_word.is_learned() and user_word.level == 4
         user_word = self._answer(bookmark, day + ONE_DAY_LATER, source=PRODUCTION)
         assert user_word.is_learned()
+
+
+class LearnedReceptivelyOrProductivelyTest(UnderstandSchedulingTest):
+    """learned_receptive_time: passed level 3. learned_productive_time: passed
+    level 4 with a production answer. learned_time: done studying, at the
+    top level for this word and learner."""
+
+    def _learn(self, bookmark, source=RECOGNITION, answers=10):
+        day = datetime.now()
+        for _ in range(answers):
+            user_word = self._answer(bookmark, day, source)
+            if user_word.is_learned():
+                break
+            day += ONE_DAY_LATER
+        return user_word, day
+
+    def test_a_word_to_say_is_learned_receptively_then_productively(self):
+        bookmark = self._word()
+        day = datetime.now()
+        for _ in range(3):
+            user_word = self._answer(bookmark, day)
+            day += ONE_DAY_LATER
+        assert user_word.level == 4
+        assert user_word.learned_receptive_time is not None  # passed level 3
+        assert user_word.learned_productive_time is None and not user_word.is_learned()
+        receptive = user_word.learned_receptive_time
+
+        user_word = self._answer(bookmark, day, source=PRODUCTION)
+        assert user_word.is_learned()
+        assert user_word.learned_productive_time == user_word.learned_time
+        assert user_word.learned_receptive_time == receptive  # kept
+
+    def test_a_word_to_understand_is_learned_receptively(self):
+        user_word, _ = self._learn(self._word(Direction.UNDERSTAND))
+        assert user_word.is_learned() and user_word.level == TOP_RECOGNITION_LEVEL
+        assert user_word.learned_receptive_time == user_word.learned_time
+        assert user_word.learned_productive_time is None
+
+    def test_a_learner_who_practices_recognition_only_learns_at_level_3(self):
+        from zeeguu.core.model.user_preference import UserPreference
+
+        UserPreference.set(db.session, self.user, UserPreference.PRACTICE_GRID, "sentences,words,understand,tap,type")
+        db.session.commit()
+        assert not UserPreference.practices_production(self.user)
+
+        user_word, _ = self._learn(self._word())
+        assert user_word.is_learned() and user_word.level == TOP_RECOGNITION_LEVEL
+        assert user_word.learned_receptive_time == user_word.learned_time
+        assert user_word.learned_productive_time is None
+
+    def test_an_a0_learner_learns_words_by_listening(self):
+        # A0 sessions give every word Listen_L2W_choose_L1W, whatever the
+        # practice style: words used to reach level 4 and never be learned.
+        from zeeguu.core.model.user_language import UserLanguage
+        from zeeguu.core.model.user_preference import UserPreference
+
+        user_language = UserLanguage.find_or_create(db.session, self.user, self.user.learned_language)
+        user_language.cefr_level = 0
+        db.session.add(user_language)
+        db.session.commit()
+        assert not UserPreference.practices_production(self.user)
+
+        user_word, _ = self._learn(self._word())
+        assert user_word.is_learned() and user_word.level == TOP_RECOGNITION_LEVEL
+        assert user_word.learned_receptive_time == user_word.learned_time
+
+    def test_an_a0_word_stuck_at_level_4_is_learned_by_the_next_listening_answer(self):
+        from zeeguu.core.model.user_language import UserLanguage
+        from zeeguu.core.word_scheduling.basicSR.four_levels_per_word import FourLevelsPerWord
+
+        user_language = UserLanguage.find_or_create(db.session, self.user, self.user.learned_language)
+        user_language.cefr_level = 0
+        db.session.add(user_language)
+        bookmark = self._word()
+        schedule = FourLevelsPerWord.find_or_create(db.session, bookmark.user_word)
+        bookmark.user_word.level = 4
+        schedule.cooling_interval = FourLevelsPerWord.MAX_INTERVAL
+        schedule.next_practice_time = datetime.now()
+        db.session.add_all([bookmark.user_word, schedule])
+        db.session.commit()
+
+        user_word = self._answer(bookmark, datetime.now() + ONE_DAY_LATER)
+        assert user_word.is_learned()
+        assert user_word.learned_receptive_time == user_word.learned_time
