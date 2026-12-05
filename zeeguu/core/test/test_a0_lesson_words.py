@@ -253,16 +253,18 @@ class LessonWordsTest(ModelTestMixIn):
         assert words["kaffe"].is_learned()
         assert words["tak"].study_choice == StudyChoice.SKIP
 
-    def test_at_the_learners_limit_a_word_is_added_but_not_scheduled(self):
+    def test_past_the_learners_limit_a_word_is_still_scheduled(self):
+        # The lesson just taught it: the exercises after it should have it,
+        # as a word the learner types in has it.
         from zeeguu.core.model.user_preference import UserPreference
         from zeeguu.core.word_scheduling import BasicSRSchedule
 
         UserPreference.set(db.session, self.user, UserPreference.MAX_WORDS_TO_SCHEDULE, "1")
         self._taught([("kaffe", "coffee", "En kaffe, tak."), ("tak", "thank you", "En kaffe, tak.")])
-        assert lesson_words.schedule_words_from_lesson(db.session, self.user, self.dialogue) == 1
+        assert lesson_words.schedule_words_from_lesson(db.session, self.user, self.dialogue) == 2
         words = self._user_words()
         assert set(words) == {"kaffe", "tak"}
-        assert sum(1 for w in words.values() if BasicSRSchedule.find(w)) == 1
+        assert all(BasicSRSchedule.find(w) for w in words.values())
 
     def test_a_word_a_lesson_taught_records_the_lesson_as_its_translator(self):
         # Not MANUAL: the translation came from the lesson's LLM, not the learner

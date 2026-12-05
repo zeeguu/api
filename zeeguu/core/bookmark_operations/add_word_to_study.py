@@ -61,14 +61,14 @@ def add_word_to_study(
     learned or decided about -- lessons repeat earlier words on purpose, and
     must neither set them back to level 1 nor undo a "don't use in exercises"
     or "I know this". Returns (None, user_word, None) for a word left alone. A
-    word looked up once and never touched since is taken. At the learner's own
-    "max words to practise" it is added but not scheduled yet; the usual
-    scheduling takes it when there is room.
+    word looked up once and never touched since is taken. Like a typed-in
+    word, it is scheduled even past the learner's "max words to practice":
+    the lesson just taught it, and the exercises after it should have it.
 
     translation_service: who produced the translation (a TranslationService
     name); by default the learner (MANUAL) or the audio lesson.
     """
-    from zeeguu.core.model import Bookmark, Language, Meaning, TranslationService, UserPreference
+    from zeeguu.core.model import Bookmark, Language, Meaning, TranslationService
     from zeeguu.core.model.user_word import UserWord
     from zeeguu.core.model.user_word_interaction_history import UserWordInteractionHistory
 
@@ -133,13 +133,6 @@ def add_word_to_study(
     # only now, with the bookmark in place: a word left half-made by a failure
     # above keeps no preference, and the next lesson tries it again.
     user_word.choose(db_session, StudyChoice.STUDY)
-
-    if from_audio_lesson and (
-        BasicSRSchedule.scheduled_user_words_count(user, from_lang)
-        >= UserPreference.get_max_words_to_schedule(user)
-    ):
-        db_session.add(user_word)
-        return bookmark, user_word, None
 
     schedule = FourLevelsPerWord.find_or_create(db_session, user_word)
     if schedule is None:
