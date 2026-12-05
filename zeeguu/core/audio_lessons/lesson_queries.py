@@ -251,6 +251,31 @@ def today_lesson_exists(user, timezone_offset=0):
     )
 
 
+def _subject(lesson_type, suggestion):
+    return (lesson_type or "", (suggestion or "").strip().lower())
+
+
+def superseded_by_settings(lesson, user, language):
+    """Has the learner chosen something else since this lesson was made, before
+    hearing any of it? Then, for all practical purposes, there is no lesson for
+    what they want: the app shows "make a lesson now" instead of it.
+
+    A learner changed the topic and still got the lesson on the old one until
+    the next day (Danish challenge, Nov 2026).
+
+    Only a lesson not started: at A0 the next situation is picked after a
+    lesson, which changes the subscription for the next lesson, and the lesson
+    just heard must not disappear then."""
+    if lesson.max_position_seconds or lesson.listened_count or lesson.is_completed:
+        return False
+    sub = DailyAudioSubscription.find(user, language)
+    if sub is None or not sub.enabled:
+        return False
+    wanted = _subject(sub.lesson_type, sub.raw_suggestion)
+    made = _subject(lesson.lesson_type, lesson.raw_suggestion or lesson.canonical_suggestion)
+    return wanted != made
+
+
 def get_todays_lesson_for_user(
     user, timezone_offset=0, include_paused=False, language=None, *, data_folder=None
 ):
@@ -267,6 +292,8 @@ def get_todays_lesson_for_user(
         .order_by(DailyAudioLesson.id.desc())
         .first()
     )
+    if lesson and superseded_by_settings(lesson, user, language):
+        lesson = None
 
     if not lesson:
         # No lesson today. For the app view (include_paused), if the most
@@ -277,7 +304,7 @@ def get_todays_lesson_for_user(
         # creation (e.g. change-topic / first day).
         if include_paused:
             paused = DailyAudioLesson.waiting_paused_for(user, language.id)
-            if paused:
+            if paused and not superseded_by_settings(paused, user, language):
                 response = format_lesson_response(paused, data_folder)
                 if response.get("lesson_id"):
                     response["paused"] = True
