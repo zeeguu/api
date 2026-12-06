@@ -146,7 +146,7 @@ def get_assessment_and_summary_prompt(language: str) -> str:
     We still need the cheap-to-produce metadata the feed relies on: the original
     CEFR level (feed ranking + the reader's simplify-offer gate), an abstractive
     summary (preferred over copyright-risky RSS blurbs), the article type, the
-    disturbing-content flag, and the same paywall/advertorial rejection signals
+    news scope (local / national / international), the disturbing-content flag, and the same paywall/advertorial rejection signals
     the crawler uses to drop junk. The output is a handful of short fields rather
     than several full article bodies, so this call costs a fraction of the old
     all-levels simplification.
@@ -207,6 +207,8 @@ ADVERTORIAL_CONTENT: [YES or NO - is this promotional/advertorial content rather
 DISTURBING_CONTENT: {DISTURBING_RULE}
 
 ARTICLE_TYPE: [NEWS or GENERAL - NEWS = current events tied to a specific time (politics, breaking news, weather, sports results, someone visiting somewhere today, elections, daily events). GENERAL = evergreen content you could read months later (science explainers, cultural topics, how-to guides, historical articles, general knowledge, health/lifestyle advice).]
+
+NEWS_SCOPE: [LOCAL, NATIONAL, or INTERNATIONAL - who the story is about and who would care. LOCAL = it concerns one town, city, district or region and mainly interests people who live there (a local accident, fire or crime in a named place, a municipal decision, a local school, hospital, building project or business). NATIONAL = it concerns the publication's country as a whole (national politics and laws, the national economy and nationwide prices, national institutions and companies, national sports leagues, people and debates known across the country). INTERNATIONAL = it is about other countries, relations between countries, or a global topic (foreign politics, wars, international companies and their leaders, international sports, world science and discoveries abroad). Judge GENERAL articles by the same rules.]
 
 ORIGINAL_LEVEL: [assess the CEFR level of the original article: A1, A2, B1, B2, C1, or C2]
 

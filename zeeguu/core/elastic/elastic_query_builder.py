@@ -7,6 +7,10 @@ from zeeguu.core.model import Language
 from zeeguu.core.model.article import Article
 
 
+# Score multiplier for local news in the News feed (see local_news_penalty).
+LOCAL_NEWS_WEIGHT = 0.5
+
+
 def match(key, value):
     return {"match": {key: value}}
 
@@ -205,8 +209,21 @@ def build_elastic_recommender_query(
         },
     }
 
+    # A story about one town or region (crawl-time LLM label) interests mainly
+    # the people who live there, and most learners don't. Ranked lower, not
+    # removed: a fresh local story can still beat an older national one.
+    # Learners asked for more of the world in their news (Dec 2026); 13% of a
+    # week of Danish news was local.
+    local_news_penalty = {
+        "filter": match("news_scope", "local"),
+        "weight": LOCAL_NEWS_WEIGHT,
+    }
+
     # Note: difficulty scoring removed - we now filter by CEFR level instead
-    full_query["query"]["function_score"].update({"functions": [recency_preference]})
+    # The functions multiply (function_score's default score_mode).
+    full_query["query"]["function_score"].update(
+        {"functions": [recency_preference, local_news_penalty]}
+    )
     full_query["query"]["function_score"].update(bool_query_body)
 
     # Query logging removed for cleaner output
