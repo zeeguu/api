@@ -31,11 +31,21 @@ EXAMPLE_FALLBACK_LEVEL = "A2"
 
 def learner_example_level(user, language):
     """The level to write and pick examples at for this learner in `language`:
-    their level (A0 reads as A1), or EXAMPLE_FALLBACK_LEVEL when none is set."""
-    try:
-        return user.cefr_level_for_language(language)
-    except ValueError:
-        return EXAMPLE_FALLBACK_LEVEL
+    their level, A0 included (examples are written for them, very short; see
+    the example prompt), or EXAMPLE_FALLBACK_LEVEL when none is set."""
+    return user.level(language) or EXAMPLE_FALLBACK_LEVEL
+
+
+def _rank(level):
+    """cefr.rank, and A0 below A1: learners and A0 lessons and examples are A0,
+    articles never are."""
+    return -1 if level == "A0" else cefr.rank(level)
+
+
+def _levels_up_to(level):
+    """The levels at or below `level`, A0 included; cefr.up_to knows only the
+    levels of texts."""
+    return ["A0"] if level == "A0" else ["A0"] + cefr.up_to(level)
 
 
 def anchorable_examples(examples, word, language):
@@ -120,10 +130,10 @@ def only_usable_examples(query, cefr_level=None):
     query = query.filter(~ExampleSentence.id.in_(ExampleSentenceMisfit.ids()))
     if cefr_level is None:
         return query
-    # Anything but one of A1..C2 reads as EXAMPLE_FALLBACK_LEVEL, not as all
+    # Anything but one of A0..C2 reads as EXAMPLE_FALLBACK_LEVEL, not as all
     # levels: callers sort the hardest first, and too easy beats too hard.
-    level = cefr_level if cefr.is_level(cefr_level) else EXAMPLE_FALLBACK_LEVEL
-    return query.filter(ExampleSentence.cefr_level.in_(cefr.up_to(level)))
+    level = cefr_level if cefr_level == "A0" or cefr.is_level(cefr_level) else EXAMPLE_FALLBACK_LEVEL
+    return query.filter(ExampleSentence.cefr_level.in_(_levels_up_to(level)))
 
 
 def usable_examples_query(meaning_id, cefr_level=None):
@@ -139,7 +149,7 @@ def usable_examples_query(meaning_id, cefr_level=None):
     )
     if cefr_level is None:
         return query.order_by(ExampleSentence.id.desc())
-    # The level names sort as the levels do: "A1" < "A2" < ... < "C2"
+    # The level names sort as the levels do: "A0" < "A1" < ... < "C2"
     return query.order_by(ExampleSentence.cefr_level.desc(), ExampleSentence.id.desc())
 
 
@@ -148,7 +158,7 @@ def usable_examples(meaning_id):
 
 
 def learner_level(user_word):
-    """The level to pick examples at for this word's learner, A1..C2."""
+    """The level to pick examples at for this word's learner, A0..C2."""
     return learner_example_level(user_word.user, user_word.meaning.origin.language)
 
 
@@ -175,7 +185,7 @@ BEGINNERS_UP_TO = "A2"
 
 
 def max_exercise_sentence_words(cefr_level):
-    if cefr.single(cefr_level) in cefr.up_to(BEGINNERS_UP_TO):
+    if cefr_level == "A0" or cefr.single(cefr_level) in cefr.up_to(BEGINNERS_UP_TO):
         return MAX_EXERCISE_SENTENCE_WORDS_BEGINNERS
     return MAX_EXERCISE_SENTENCE_WORDS
 
@@ -231,7 +241,7 @@ def why_not_a_good_exercise_context(bookmark, cefr_level):
         level = lesson_dialogue_level(bookmark.source_id)
     else:
         return "level unknown"
-    learner, context_rank = cefr.rank(cefr_level), cefr.rank(level)
+    learner, context_rank = _rank(cefr_level), _rank(level)
     if learner is None or context_rank is None:
         return "level unknown"
     if context_rank > learner:  # even one level above is too much

@@ -1,4 +1,5 @@
 """Endpoints for ArticleUpload — lightweight per-user ingestion entity."""
+from zeeguu.core import cefr
 from datetime import datetime
 
 import flask
@@ -90,10 +91,10 @@ def _clean_or_alert(upload):
 
 
 def _user_cefr_level(user):
-    try:
-        return user.cefr_level_for_learned_language()
-    except Exception:
-        return _DEFAULT_CEFR_LEVEL
+    # The upload is simplified into an article, stored at A1..C2
+    # (article.cefr_level), and the simplification prompts write whole
+    # articles, which have no meaningful A0 version: A0 gets A1, the easiest.
+    return cefr.readable(user.level(user.learned_language)) or _DEFAULT_CEFR_LEVEL
 
 
 def _ensure_personal_copy(user, article):

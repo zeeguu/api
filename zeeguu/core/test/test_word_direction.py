@@ -402,5 +402,36 @@ class UserLevelTest(ModelTestMixIn):
         db.session.commit()
 
         assert user.level(da) == "A0"
-        assert user.cefr_level_for_language(da) == "A1"  # for picking texts
         assert user.level(fr) is None  # no level set for it
+
+        # Example sentences are written and picked at A0
+        from zeeguu.core.exercises.example_contexts import learner_example_level, max_exercise_sentence_words
+
+        assert learner_example_level(user, da) == "A0"
+        assert max_exercise_sentence_words("A0") == max_exercise_sentence_words("A1")
+
+        # Articles stay at A1..C2: what an A0 learner reads, gets simplified
+        # to, or is shared at, is A1
+        from zeeguu.api.endpoints.article import _resolve_target_cefr_level
+        from zeeguu.api.endpoints.article_upload import _user_cefr_level
+        from zeeguu.core.model.shared_article import SharedArticle
+        from zeeguu.core.model.user_article import reading_level
+
+        user.learned_language = da
+        assert reading_level(user) == "A1"
+        assert _resolve_target_cefr_level(user, da, "da") == "A1"
+        assert _user_cefr_level(user) == "A1"
+        assert SharedArticle.compute_delivery_language(user) == (da, "A1")
+
+
+class A0ExamplesTest(ModelTestMixIn):
+    def test_an_a0_learner_gets_a0_examples_only_and_their_lesson_lines_stay_good(self):
+        from zeeguu.core.exercises.example_contexts import _rank, only_usable_examples
+        from zeeguu.core.model.example_sentence import ExampleSentence
+
+        assert _rank("A0") < _rank("A1")
+        query = only_usable_examples(ExampleSentence.query, "A0")
+        sql = str(query.statement.compile(compile_kwargs={"literal_binds": True}))
+        assert "'A0'" in sql and "'A1'" not in sql
+        sql_a1 = str(only_usable_examples(ExampleSentence.query, "A1").statement.compile(compile_kwargs={"literal_binds": True}))
+        assert "'A0'" in sql_a1 and "'A1'" in sql_a1 and "'A2'" not in sql_a1

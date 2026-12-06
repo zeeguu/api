@@ -147,21 +147,33 @@ class LevelTest(ModelTestMixIn):
         db.session.add(self.ul)
         db.session.commit()
 
+    def _audio(self):
+        from zeeguu.core.audio_lessons.script_generator import audio_lesson_level
+
+        return audio_lesson_level(self.user)
+
+    def _reading(self):
+        from zeeguu.core.model.user_article import reading_level
+
+        return reading_level(self.user)
+
     def test_a0_is_a0_for_audio_and_a1_for_reading(self):
         self._level(0)
-        assert self.user.audio_lesson_level_for_learned_language() == "A0"
-        assert self.user.cefr_level_for_learned_language() == "A1"
+        assert self.user.level(self.user.learned_language) == "A0"
+        assert self._audio() == "A0"
+        assert self._reading() == "A1"  # crawled articles start at A1
 
     def test_other_levels_unchanged(self):
         self._level(3)
-        assert self.user.audio_lesson_level_for_learned_language() == "B1"
-        assert self.user.cefr_level_for_learned_language() == "B1"
+        assert self.user.level(self.user.learned_language) == "B1"
+        assert self._audio() == "B1"
+        assert self._reading() == "B1"
 
     def test_unset_is_not_c2(self):
         self._level(None)
-        assert self.user.audio_lesson_level_for_learned_language() == "A1"
-        with pytest.raises(ValueError):
-            self.user.cefr_level_for_learned_language()
+        assert self.user.level(self.user.learned_language) is None
+        assert self._audio() == "A1"
+        assert self._reading() is None
 
     def test_new_user_language_has_no_level(self):
         other = UserLanguage(self.user, self.user.native_language)
@@ -171,24 +183,23 @@ class LevelTest(ModelTestMixIn):
         # The reason for parse_cefr_level: 0 is falsy, and `if cefr_level:` dropped it.
         self._level(3)
         self.user.set_learned_language(self.user.learned_language.code, "0", db.session)
-        assert self.user.audio_lesson_level_for_learned_language() == "A0"
+        assert self._audio() == "A0"
 
     def test_a_bad_level_changes_nothing(self):
         self._level(3)
         with pytest.raises(ValueError):
             self.user.set_learned_language(self.user.learned_language.code, "7", db.session)
-        assert self.user.audio_lesson_level_for_learned_language() == "B1"
+        assert self._audio() == "B1"
 
     def test_no_level_given_leaves_the_level_alone(self):
         self._level(3)
         self.user.set_learned_language(self.user.learned_language.code, "", db.session)
-        assert self.user.audio_lesson_level_for_learned_language() == "B1"
+        assert self._audio() == "B1"
 
     def test_an_unusable_level_falls_back_to_a1_for_audio(self):
         self._level(7)
-        assert self.user.audio_lesson_level_for_learned_language() == "A1"
-        with pytest.raises(ValueError):
-            self.user.cefr_level_for_learned_language()
+        assert self.user.level(self.user.learned_language) is None
+        assert self._audio() == "A1"
 
     def test_parse_cefr_level(self):
         assert UserLanguage.parse_cefr_level(None) is None

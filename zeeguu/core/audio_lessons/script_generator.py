@@ -517,6 +517,13 @@ def _meaning_script(prompt, origin_word, origin_language, translation_language, 
             attempt_prompt = prompt + _markup_note(e)
 
 
+def audio_lesson_level(user) -> str:
+    """The level to write the learner's audio lessons at: their level in the
+    language they learn, A0 included, A1 when none is set (before NULL meant
+    unset, an unset level read as C2)."""
+    return user.level(user.learned_language) or "A1"
+
+
 def builds_on_history(cefr_level: str) -> bool:
     """
     Whether a situation lesson at this level is written from the learner's own
