@@ -5,6 +5,7 @@ import sqlalchemy
 
 from ...model import UserWord
 from ...model.exercise_outcome import ExerciseOutcome
+from ...cefr import NOT_LOOKED_UP
 
 MAX_LEVEL = 4
 # The top level with no production exercise: the web's level-4 exercises are
@@ -44,7 +45,7 @@ class FourLevelsPerWord(BasicSRSchedule):
     def __init__(self, user_word=None, user_word_id=None):
         super(FourLevelsPerWord, self).__init__(user_word, user_word_id)
 
-    def top_level(self, learner_level=None):
+    def top_level(self, learner_level=NOT_LOOKED_UP):
         """The level whose last step learns the word (sets learned_time): 4,
         passed with a production answer, for a learner who practices
         production; otherwise the top recognition level, so the word never
@@ -55,7 +56,7 @@ class FourLevelsPerWord(BasicSRSchedule):
         listening only).
 
         learner_level: the learner's level in the word's language
-        (User.level), for a caller that already has it.
+        (User.level, None for no level), for a caller that already has it.
 
         TODO: a word learned receptively stays learned when the learner turns
         production on later; whether it comes back for production is still to
@@ -69,10 +70,13 @@ class FourLevelsPerWord(BasicSRSchedule):
             return TOP_RECOGNITION_LEVEL
         return MAX_LEVEL
 
-    def is_about_to_be_learned(self, learner_level=None):
+    def is_about_to_be_learned(self, top_level=None):
         # at the top level, the next correct answer learns the word if the word
-        # has reached the longest interval, or (on the fast track) if it is clean
-        return self.user_word.level >= self.top_level(learner_level) and (
+        # has reached the longest interval, or (on the fast track) if it is clean.
+        # top_level: for a caller that has computed it already.
+        if top_level is None:
+            top_level = self.top_level()
+        return self.user_word.level >= top_level and (
             self.cooling_interval == self.MAX_INTERVAL or self.is_on_fast_track()
         )
 

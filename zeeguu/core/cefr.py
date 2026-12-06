@@ -19,6 +19,10 @@ LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
 # no text is assessed below A1.
 STORED_LEVELS = ("A0",) + LEVELS
 
+# A learner's level "not looked up yet", for parameters where None already
+# means "no level set" (User.level returns None for that)
+NOT_LOOKED_UP = object()
+
 
 def is_level(value):
     """True for exactly one of A1..C2 (not a split level, not A0)."""

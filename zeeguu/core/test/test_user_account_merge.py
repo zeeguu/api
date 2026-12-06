@@ -116,6 +116,42 @@ class UserAccountMergeTest(ModelTestMixIn):
         words = [w for w in self.words(self.target) if w.meaning_id == meaning_id]
         self.assertEqual([target_word_id], [w.id for w in words])
 
+    def test_a_merged_word_is_to_understand_only_if_both_were(self):
+        from zeeguu.core.model.word_direction import Direction, DirectionSource
+
+        U, P = Direction.UNDERSTAND, Direction.PRODUCE
+        # (target's, source's) -> merged; ties keep the target's row
+        cases = {(U, None): None, (U, P): P, (U, U): U, (None, U): None, (P, U): P}
+        meanings = {}
+        for (target_direction, source_direction) in cases:
+            source_word = BookmarkRule(self.source).bookmark.user_word
+            target_word = UserWordRule(self.target, source_word.meaning).user_word
+            BookmarkRule(self.target).bookmark.user_word = target_word
+            for word, direction, origin in (
+                (target_word, target_direction, DirectionSource.AUDIO_LESSON_A0),
+                (source_word, source_direction, DirectionSource.LLM_CHECK),
+            ):
+                word.direction = direction
+                word.direction_source = origin if direction else None
+            meanings[source_word.meaning_id] = (target_direction, source_direction)
+        session.commit()
+
+        self.merge()
+
+        for word in self.words(self.target):
+            if word.meaning_id not in meanings:
+                continue
+            target_direction, source_direction = meanings[word.meaning_id]
+            expected = cases[(target_direction, source_direction)]
+            assert word.direction == expected, (target_direction, source_direction, word.direction)
+            # the source of the row whose direction won
+            if expected is None:
+                assert word.direction_source is None
+            elif expected == target_direction:
+                assert word.direction_source == DirectionSource.AUDIO_LESSON_A0
+            else:
+                assert word.direction_source == DirectionSource.LLM_CHECK
+
     def test_languages_the_target_lacks_move_and_shared_ones_stay(self):
         shared = self.target.learned_language
         other = Language.find_or_create("fr" if shared.code != "fr" else "de")

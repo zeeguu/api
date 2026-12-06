@@ -173,6 +173,54 @@ class WordDirectionTest(ModelTestMixIn):
         self._lesson_teaches(self._dialogue(CAFE), [("værsgo", "here you are", "Værsgo.")])
         assert self._user_words()["værsgo"].direction is None
 
+    def test_a_word_looked_up_in_an_article_is_not_made_to_understand_by_a_lesson(self):
+        # Looked up, never scheduled nor chosen: the lesson schedules it, but a
+        # word the learner already had is never made to understand.
+        meaning = Meaning.find_or_create(db.session, WAITERS_LINE[0], "da", WAITERS_LINE[1], "en")
+        UserWord.find_or_create(db.session, self.user, meaning)
+        db.session.commit()
+
+        assert self._lesson_teaches(self._dialogue(CAFE), [WAITERS_LINE]) == 1
+        waiter = self._user_words()["Hvad koster det?"]
+        assert BasicSRSchedule.find(waiter)
+        assert waiter.direction is None and not waiter.is_to_understand()
+
+    # ---- the direction moves with the word -----------------------------------
+
+    def _pair(self, old_direction, new_direction):
+        words = []
+        for origin, direction in (("værsgo", old_direction), ("værsågod", new_direction)):
+            user_word = UserWord.find_or_create(
+                db.session, self.user, Meaning.find_or_create(db.session, origin, "da", "here you are", "en")
+            )
+            if direction:
+                user_word.set_direction(db.session, direction, DirectionSource.AUDIO_LESSON_A0)
+            words.append(user_word)
+        db.session.commit()
+        return words
+
+    def test_a_word_moved_to_another_meaning_stays_to_understand(self):
+        # The validator's fix (validation_service._migrate_user_word_to_meaning),
+        # the learner's edit (update_bookmark) and scheduling a waiting word all
+        # go through preserve_learning_progress.
+        from zeeguu.core.bookmark_operations.update_bookmark import preserve_learning_progress
+
+        old, new = self._pair(Direction.UNDERSTAND, None)
+        old.fit_for_study = False  # waiting, never practiced: still carried over
+        preserve_learning_progress(db.session, old, new)
+        assert (new.direction, new.direction_source) == (Direction.UNDERSTAND, DirectionSource.AUDIO_LESSON_A0)
+
+    def test_moving_a_word_never_turns_to_produce_into_to_understand(self):
+        from zeeguu.core.bookmark_operations.update_bookmark import preserve_learning_progress
+
+        old, new = self._pair(Direction.UNDERSTAND, Direction.PRODUCE)
+        preserve_learning_progress(db.session, old, new)
+        assert new.direction == Direction.PRODUCE
+
+        old, new = self._pair(None, Direction.UNDERSTAND)  # NULL is to produce
+        preserve_learning_progress(db.session, old, new)
+        assert not new.is_to_understand()
+
     # ---- above A0, nothing changes -----------------------------------------
 
     def test_words_not_from_a_lesson_have_no_direction_and_read_as_to_produce(self):
@@ -388,6 +436,54 @@ class LearnedReceptivelyOrProductivelyTest(UnderstandSchedulingTest):
             user_word = self._answer(french, day)
             day += ONE_DAY_LATER
         assert user_word.level == 4 and not user_word.is_learned()  # waits for production
+
+
+class LevelLookupsTest(UnderstandSchedulingTest):
+    """A word list asks for the learner's level once per language, also when
+    the learner has none."""
+
+    def _count_level_lookups(self):
+        from zeeguu.core.model.user import User
+
+        calls = []
+        original = User.level
+        self.monkeypatch = pytest.MonkeyPatch()
+        self.monkeypatch.setattr(User, "level", lambda user, language: calls.append(language) or original(user, language))
+        return calls
+
+    def tearDown(self):
+        if getattr(self, "monkeypatch", None):
+            self.monkeypatch.undo()
+        super().tearDown()
+
+    def test_no_level_is_not_looked_up_again(self):
+        from zeeguu.core.model.user_preference import UserPreference
+
+        assert self.user.level(self.user.learned_language) is None
+        calls = self._count_level_lookups()
+        assert UserPreference.practices_production(self.user, self.user.learned_language, None)
+        assert calls == []
+        UserPreference.practices_production(self.user, self.user.learned_language)  # not given: looked up
+        assert len(calls) == 1
+
+    def test_a_word_list_looks_the_level_up_once_and_each_word_its_top_level_once(self):
+        from zeeguu.core.word_scheduling.basicSR.four_levels_per_word import FourLevelsPerWord
+
+        words = [self._word().user_word for _ in range(3)]
+        schedules = [FourLevelsPerWord.find_or_create(db.session, w) for w in words]
+        db.session.commit()
+        calls = self._count_level_lookups()
+        top_levels = []
+        original = FourLevelsPerWord.top_level
+        self.monkeypatch.setattr(
+            FourLevelsPerWord, "top_level", lambda schedule, *a: top_levels.append(schedule) or original(schedule, *a)
+        )
+
+        levels = {}
+        for word, schedule in zip(words, schedules):
+            word.as_dictionary(schedule=schedule, with_context_tokenized=False, learner_level=word.learner_level(levels))
+        assert len(calls) == 1  # no level, asked for once
+        assert len(top_levels) == len(words)
 
 
 class UserLevelTest(ModelTestMixIn):

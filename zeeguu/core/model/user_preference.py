@@ -5,6 +5,7 @@ import sqlalchemy
 from sqlalchemy import Column, String
 from sqlalchemy.orm.exc import NoResultFound
 
+from zeeguu.core import cefr
 from zeeguu.core.exercises.practice_grid import PracticeGrid
 from zeeguu.core.model.db import db
 from zeeguu.core.model.user import User
@@ -231,7 +232,7 @@ class UserPreference(db.Model):
     PRODUCTION_FAMILIES = frozenset({"typing", "flashcards_word"})
 
     @classmethod
-    def practices_production(cls, user: User, language=None, level=None):
+    def practices_production(cls, user: User, language=None, level=cefr.NOT_LOOKED_UP):
         """Whether the learner's practice of words in `language` (by default
         the one they learn now) includes producing them, not only recognizing
         them: never at A0 in that language, otherwise from the grid when one
@@ -243,12 +244,13 @@ class UserPreference(db.Model):
         Listen_L2W_choose_L1W), so no production answer ever comes. A learner
         at A0 in Danish and B2 in French still produces French words.
 
-        level: the learner's level in `language` (User.level), for a caller
-        that already has it -- a word list asks this for every word.
+        level: the learner's level in `language` (User.level, None for no
+        level), for a caller that already has it -- a word list asks this for
+        every word.
 
         The practice style is remembered on the user object for the rest of
         the request."""
-        if level is None:
+        if level is cefr.NOT_LOOKED_UP:
             level = user.level(language or user.learned_language)
         if level == "A0":
             return False

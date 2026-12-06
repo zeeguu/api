@@ -346,6 +346,19 @@ def _richness(uw):
     )
 
 
+def _merged_direction(keep, drop):
+    """Only to understand when both were; otherwise to produce (NULL counts
+    as produce), with the source of the row that said so."""
+    from zeeguu.core.model.word_direction import Direction
+
+    if keep.direction == Direction.UNDERSTAND and drop.direction == Direction.UNDERSTAND:
+        return dict(direction=keep.direction, direction_source=keep.direction_source)
+    for row in (keep, drop):
+        if row.direction == Direction.PRODUCE:
+            return dict(direction=row.direction, direction_source=row.direction_source)
+    return dict(direction=None, direction_source=None)
+
+
 def _merge_user_word_pair(keep, drop):
     """Repoint everything from `drop` to `keep`, fill keep's gaps, delete drop."""
     keep_has_schedule = keep.schedule_count > 0
@@ -369,8 +382,8 @@ def _merge_user_word_pair(keep, drop):
             learned_time = COALESCE(learned_time, :learned),
             learned_time_receptive = COALESCE(learned_time_receptive, :receptive),
             learned_time_productive = COALESCE(learned_time_productive, :productive),
-            direction = COALESCE(direction, :direction),
-            direction_source = COALESCE(direction_source, :direction_source),
+            direction = :direction,
+            direction_source = :direction_source,
             is_user_added = CASE WHEN :added = 1 THEN 1 ELSE is_user_added END,
             preferred_bookmark_id = COALESCE(preferred_bookmark_id, :bm)
         WHERE id = :keep
@@ -381,8 +394,7 @@ def _merge_user_word_pair(keep, drop):
         learned=drop.learned_time,
         receptive=drop.learned_time_receptive,
         productive=drop.learned_time_productive,
-        direction=drop.direction,
-        direction_source=drop.direction_source,
+        **_merged_direction(keep, drop),
         added=1 if drop.is_user_added else 0,
         bm=drop.preferred_bookmark_id,
         keep=keep.id,

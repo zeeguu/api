@@ -83,7 +83,8 @@ def add_word_to_study(
 
     direction: with from_audio_lesson, how the lesson taught it: Direction.PRODUCE
     (the learner says it) or Direction.UNDERSTAND (only the other person
-    does). "To understand" is given only to a word the lesson adds; "to
+    does). "To understand" is given only to a word the lesson creates, never
+    to one the learner already had, looked up or typed in; "to
     produce" also to a word left alone, so a word an earlier lesson made "to
     understand" is to produce once a lesson has the learner say it. See
     word_direction.py.
@@ -101,6 +102,7 @@ def add_word_to_study(
     meaning = Meaning.find_or_create(
         db_session, word, from_lang_code, translation, to_lang_code, user=user
     )
+    existing = None
     if from_audio_lesson:
         existing = UserWord.query.filter_by(user=user, meaning=meaning).first()
         if existing is not None and (
@@ -161,6 +163,10 @@ def add_word_to_study(
     else:
         # Typed in on purpose: the learner's choice lifts the quality checks.
         user_word.choose(db_session, StudyChoice.STUDY)
+    if from_audio_lesson and direction == Direction.UNDERSTAND and existing is not None:
+        # The learner had it already (looked up, never studied): a lesson
+        # makes "to understand" only the words it adds.
+        direction = None
     if from_audio_lesson and direction:
         user_word.set_direction(db_session, direction, DirectionSource.AUDIO_LESSON_A0)
 
@@ -175,8 +181,9 @@ def add_word_to_study(
     if schedule is None:
         return bookmark, user_word, None
 
-    # Validation may have settled on another user_word for a corrected meaning.
-    # One the learner already had is not the lesson's to make "to understand".
+    # Validation may have settled on another user_word for a corrected meaning;
+    # preserve_learning_progress carried the direction over, and the
+    # learner saying it in this lesson still makes it to produce.
     if schedule.user_word is not user_word and direction == Direction.PRODUCE:
         schedule.user_word.set_direction(db_session, Direction.PRODUCE, DirectionSource.AUDIO_LESSON_A0)
     user_word = schedule.user_word
