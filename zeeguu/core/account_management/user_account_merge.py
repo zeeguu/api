@@ -53,7 +53,7 @@ POLICIES = {
     ("daily_audio_subscription", "user_id"): MOVE,
     ("evergreen_impression", "user_id"): MOVE,
     ("example_sentence", "user_id"): MOVE,
-    ("hidden_audio_lesson_situation", "user_id"): MOVE,
+    ("hidden_audio_lesson_subject", "user_id"): MOVE,
     # A cloze verdict kept for this learner only (not yet shared).
     ("meaning_alternative", "user_id"): MOVE,
     ("onboarding_funnel_event", "user_id"): MOVE,
