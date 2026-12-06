@@ -672,44 +672,75 @@ def audio_lesson_situations():
     return json_result(lessons_per_situation(user, language))
 
 
+@api.route("/hide_audio_lesson_subject", methods=["POST"])
+@cross_domain
+@requires_session
+def hide_audio_lesson_subject():
+    """Remove a situation or topic from the learner's past ones:
+    /audio_lesson_situations leaves it out from now on. Its lessons stay in
+    Past Lessons. Only from its own list: removing the topic "Travel" leaves
+    the situation "Travel".
+
+    JSON: {raw_suggestion, lesson_type (situation | topic),
+    language (optional; default: the learned language)}
+    """
+    return _set_subject_hidden(hidden=True, type_required=True)
+
+
+@api.route("/unhide_audio_lesson_subject", methods=["POST"])
+@cross_domain
+@requires_session
+def unhide_audio_lesson_subject():
+    """Undo hide_audio_lesson_subject. Same JSON."""
+    return _set_subject_hidden(hidden=False, type_required=True)
+
+
+# Before hide_audio_lesson_subject, for the apps already installed: without a
+# lesson_type they hide (or bring back) the wording as both a situation and a
+# topic, as they did when hiding was by wording alone.
 @api.route("/hide_audio_lesson_situation", methods=["POST"])
 @cross_domain
 @requires_session
 def hide_audio_lesson_situation():
-    """Remove a situation from the learner's situation picker: /audio_lesson_situations
-    leaves it out from now on. Its lessons stay in Past Lessons.
-
-    JSON: {raw_suggestion, language (optional; default: the learned language)}
-    """
-    return _set_situation_hidden(hidden=True)
+    """Deprecated: hide_audio_lesson_subject. lesson_type is optional."""
+    return _set_subject_hidden(hidden=True, type_required=False)
 
 
 @api.route("/unhide_audio_lesson_situation", methods=["POST"])
 @cross_domain
 @requires_session
 def unhide_audio_lesson_situation():
-    """Undo hide_audio_lesson_situation. Same JSON."""
-    return _set_situation_hidden(hidden=False)
+    """Deprecated: unhide_audio_lesson_subject. lesson_type is optional."""
+    return _set_subject_hidden(hidden=False, type_required=False)
 
 
-def _set_situation_hidden(hidden):
-    from zeeguu.core.model import HiddenAudioLessonSituation
+def _set_subject_hidden(hidden, type_required):
+    from zeeguu.core.model import HiddenAudioLessonSubject
+    from zeeguu.core.model.hidden_audio_lesson_subject import HIDEABLE_LESSON_TYPES
 
     user = User.find_by_id(flask.g.user_id)
     data = flask.request.get_json(silent=True) or {}
     raw_suggestion = data.get("raw_suggestion")
     if not isinstance(raw_suggestion, str) or not raw_suggestion.strip():
         return json_result({"error": "Missing 'raw_suggestion'"}), 400
+    lesson_type = data.get("lesson_type")
+    if lesson_type is None and not type_required:
+        lesson_types = HIDEABLE_LESSON_TYPES
+    elif lesson_type in HIDEABLE_LESSON_TYPES:
+        lesson_types = (lesson_type,)
+    else:
+        return json_result({"error": f"'lesson_type' must be one of {', '.join(HIDEABLE_LESSON_TYPES)}"}), 400
     language = _resolve_subscription_language(user, data.get("language"))
     if language is None:
         return json_result({"error": "Unknown language"}), 400
 
     # Not stripped: it is matched against daily_audio_lesson.raw_suggestion as stored
     raw_suggestion = raw_suggestion[:128]
-    if hidden:
-        HiddenAudioLessonSituation.hide(db.session, user, language, raw_suggestion)
-    else:
-        HiddenAudioLessonSituation.unhide(db.session, user, language, raw_suggestion)
+    for each in lesson_types:
+        if hidden:
+            HiddenAudioLessonSubject.hide(db.session, user, language, each, raw_suggestion)
+        else:
+            HiddenAudioLessonSubject.unhide(db.session, user, language, each, raw_suggestion)
     db.session.commit()
     return json_result({"raw_suggestion": raw_suggestion, "hidden": hidden}), 200
 
@@ -838,7 +869,7 @@ def configure_daily_subscription():
       user.learned_language. Send the code the UI is showing to avoid writing
       the new config to the wrong language after a fast switch.
     """
-    from zeeguu.core.model import DailyAudioSubscription, HiddenAudioLessonSituation
+    from zeeguu.core.model import DailyAudioSubscription, HiddenAudioLessonSubject
 
     user = User.find_by_id(flask.g.user_id)
     lesson_type = flask.request.form.get("lesson_type", "").strip() or THREE_WORDS_LESSON
@@ -857,8 +888,8 @@ def configure_daily_subscription():
     else:
         sub.configure(lesson_type, raw_suggestion)
     if raw_suggestion:
-        # Chosen again (typed, or picked): back in the situation picker
-        HiddenAudioLessonSituation.unhide(db.session, user, language, raw_suggestion)
+        # Chosen again (typed, or picked): back among the past ones of its type
+        HiddenAudioLessonSubject.unhide(db.session, user, language, lesson_type, raw_suggestion)
     # The subscription keeps only the current subject; the study asks when
     # learners picked theirs (the situation list in the lesson settings).
     # A pick after a lesson is in audio_lesson_feedback instead.

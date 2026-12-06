@@ -128,14 +128,14 @@ def feedback_fields(lesson):
 
 def next_situations_shown(lesson):
     """The lesson's next_situations, without the ones the learner removed from
-    the situation picker (HiddenAudioLessonSituation): the picker offers these
-    too, and a removed one would come back every time it is opened."""
-    from zeeguu.core.model.hidden_audio_lesson_situation import HiddenAudioLessonSituation
+    their past situations (HiddenAudioLessonSubject): the settings offer these
+    too, and a removed one would come back every time they are opened."""
+    from zeeguu.core.model.hidden_audio_lesson_subject import HiddenAudioLessonSubject
 
     if not lesson.next_situations or lesson.language is None:
         return lesson.next_situations or []
-    hidden = HiddenAudioLessonSituation.raw_suggestions_for(lesson.user, lesson.language)
-    return [s for s in lesson.next_situations if s not in hidden]
+    hidden = HiddenAudioLessonSubject.hidden_for(lesson.user, lesson.language)
+    return [s for s in lesson.next_situations if ("situation", s) not in hidden]
 
 
 def format_lesson_response(lesson, data_folder=None):

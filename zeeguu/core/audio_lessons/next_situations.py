@@ -48,12 +48,13 @@ def lessons_per_situation(user, language):
     they had (a situation picker above A0), with how many lessons each and when
     the last one was. lesson_type: "topic" or "situation"; last_lesson_at: ISO.
     Leaves out the ones the learner removed from the picker
-    (HiddenAudioLessonSituation)."""
+    (HiddenAudioLessonSubject), each from its own list: a topic removed
+    leaves a situation with the same wording."""
     from sqlalchemy import func
 
-    from zeeguu.core.model.hidden_audio_lesson_situation import HiddenAudioLessonSituation
+    from zeeguu.core.model.hidden_audio_lesson_subject import HiddenAudioLessonSubject
 
-    hidden = HiddenAudioLessonSituation.raw_suggestions_for(user, language)
+    hidden = HiddenAudioLessonSubject.hidden_for(user, language)
     rows = (
         DailyAudioLesson.query.filter(
             DailyAudioLesson.user_id == user.id,
@@ -84,7 +85,7 @@ def lessons_per_situation(user, language):
             "last_lesson_at": last.isoformat() if last else None,
         }
         for raw, canonical, lesson_type, n, last in rows
-        if raw not in hidden
+        if (lesson_type, raw) not in hidden
     ]
 
 
