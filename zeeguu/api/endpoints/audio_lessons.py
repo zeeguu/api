@@ -169,6 +169,18 @@ def generate_daily_lesson():
     if "selected_word_ids" not in result:
         return json_result({"error": "Unexpected preparation result"}), 500
 
+    # Generating is the way into daily lessons: whoever makes a lesson gets one
+    # of the same kind every day, on or off before. There is no turning them
+    # off from the app: a learner who stops listening gets no more (the
+    # engagement pause), so off has nothing to save them from. Only when a new
+    # lesson is made: an existing one comes back as it is, its subject maybe
+    # not the one asked for, and a subscription saying otherwise would
+    # supersede it.
+    language = _resolve_subscription_language(user, flask.request.form.get("language"))
+    if language is not None:
+        _upsert_subscription(user, language, lesson_type, None if lesson_type == THREE_WORDS_LESSON else suggestion)
+        db.session.commit()
+
     result["raw_suggestion"] = suggestion
     result["is_general"] = is_general_topic
     run_in_background(_generate_lesson_in_background, user.id, result)
@@ -869,8 +881,6 @@ def configure_daily_subscription():
       user.learned_language. Send the code the UI is showing to avoid writing
       the new config to the wrong language after a fast switch.
     """
-    from zeeguu.core.model import DailyAudioSubscription, HiddenAudioLessonSubject
-
     user = User.find_by_id(flask.g.user_id)
     lesson_type = flask.request.form.get("lesson_type", "").strip() or THREE_WORDS_LESSON
     if lesson_type not in VALID_LESSON_TYPES:
@@ -879,6 +889,16 @@ def configure_daily_subscription():
     language = _resolve_subscription_language(user, flask.request.form.get("language"))
     if language is None:
         return json_result({"error": "Unknown language"}), 400
+
+    sub = _upsert_subscription(user, language, lesson_type, raw_suggestion)
+    db.session.commit()
+    return json_result(_subscription_to_dict(sub)), 200
+
+
+def _upsert_subscription(user, language, lesson_type, raw_suggestion):
+    """Daily lessons of this type and subject, on, for (user, language);
+    created when there were none. The caller commits."""
+    from zeeguu.core.model import DailyAudioSubscription, HiddenAudioLessonSubject
 
     sub = DailyAudioSubscription.find(user, language)
     before = [sub.lesson_type, sub.raw_suggestion] if sub else None
@@ -902,8 +922,7 @@ def configure_daily_subscription():
             language.code,
             {"from": before, "to": after},
         )
-    db.session.commit()
-    return json_result(_subscription_to_dict(sub)), 200
+    return sub
 
 
 @api.route("/audio_lesson_settings", methods=["GET"])
