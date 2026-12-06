@@ -54,15 +54,15 @@ class BasicSRSchedule(db.Model):
 
     def mark_learned_receptively(self, when=None):
         """Passed the top recognition level; the first time counts."""
-        if self.user_word.learned_receptive_time is None:
-            self.user_word.learned_receptive_time = when or datetime.now()
+        if self.user_word.learned_time_receptive is None:
+            self.user_word.learned_time_receptive = when or datetime.now()
 
     def set_meaning_as_learned(self, db_session, productively=False):
         """Done studying the word (learned_time), at the top level for this
         word and learner: productively at level 4, else receptively."""
         now = datetime.now()
         if productively:
-            self.user_word.learned_productive_time = now
+            self.user_word.learned_time_productive = now
         else:
             self.mark_learned_receptively(now)
         self.user_word.learned_time = now

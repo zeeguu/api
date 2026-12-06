@@ -100,7 +100,7 @@ def direction_in(dialogue, word):
     """
     How the lesson taught `word`, from what each voice says in the script, not
     from the model's word: Direction.UNDERSTAND when the other person says it
-    and the learner never does; Direction.SAY otherwise, also when the script
+    and the learner never does; Direction.PRODUCE otherwise, also when the script
     cannot tell (no learner voice recorded, the word in no line of either).
     """
     from zeeguu.core.audio_lessons.lesson_script.voices import other_voice
@@ -110,12 +110,12 @@ def direction_in(dialogue, word):
     learner = dialogue.learner_character
     words = words_of(word)
     if not learner or not words:
-        return Direction.SAY
+        return Direction.PRODUCE
     if any(_contains(line, words) for line in lines_said_by(dialogue.script, learner)):
-        return Direction.SAY
+        return Direction.PRODUCE
     if any(_contains(line, words) for line in lines_said_by(dialogue.script, other_voice(learner))):
         return Direction.UNDERSTAND
-    return Direction.SAY
+    return Direction.PRODUCE
 
 
 def _context_for(word, sentence, language):
@@ -138,9 +138,9 @@ def _context_for(word, sentence, language):
 
 def schedule_words_from_lesson(db_session, user, dialogue):
     """
-    Put the words the lesson taught on the learner's study list, each to say
-    or only to understand (direction_in). Words they already have are left as
-    they are, except that one the learner now says becomes "to say". Returns
+    Put the words the lesson taught on the learner's study list, each to
+    produce or only to understand (direction_in). Words they already have are left as
+    they are, except that one the learner now says becomes "to produce". Returns
     how many were scheduled.
     """
     from zeeguu.core.bookmark_operations.add_word_to_study import add_word_to_study

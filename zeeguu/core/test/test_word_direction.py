@@ -93,24 +93,24 @@ class WordDirectionTest(ModelTestMixIn):
         cafe = self._dialogue(CAFE)
         assert lesson_words.direction_in(cafe, "Hvad koster det?") == Direction.UNDERSTAND
         assert lesson_words.direction_in(cafe, "værsgo") == Direction.UNDERSTAND
-        assert lesson_words.direction_in(cafe, "kaffe") == Direction.SAY
-        assert lesson_words.direction_in(cafe, "en kaffe") == Direction.SAY
+        assert lesson_words.direction_in(cafe, "kaffe") == Direction.PRODUCE
+        assert lesson_words.direction_in(cafe, "en kaffe") == Direction.PRODUCE
         # in no line of either person: as every word was until now
-        assert lesson_words.direction_in(cafe, "hej") == Direction.SAY
+        assert lesson_words.direction_in(cafe, "hej") == Direction.PRODUCE
 
-    def test_without_a_learner_voice_every_word_is_to_say(self):
-        assert lesson_words.direction_in(self._dialogue(CAFE, learner=None), "værsgo") == Direction.SAY
+    def test_without_a_learner_voice_every_word_is_to_produce(self):
+        assert lesson_words.direction_in(self._dialogue(CAFE, learner=None), "værsgo") == Direction.PRODUCE
 
     def test_a_word_only_in_the_other_persons_lines_is_to_understand(self):
         assert self._lesson_teaches(self._dialogue(CAFE), [WAITERS_LINE, KAFFE]) == 2
 
         words = self._user_words()
         waiter = words["Hvad koster det?"]
-        assert (waiter.direction, waiter.direction_source) == (Direction.UNDERSTAND, DirectionSource.LESSON)
+        assert (waiter.direction, waiter.direction_source) == (Direction.UNDERSTAND, DirectionSource.AUDIO_LESSON_A0)
         assert BasicSRSchedule.find(waiter)
-        assert (words["kaffe"].direction, words["kaffe"].direction_source) == (Direction.SAY, DirectionSource.LESSON)
+        assert (words["kaffe"].direction, words["kaffe"].direction_source) == (Direction.PRODUCE, DirectionSource.AUDIO_LESSON_A0)
 
-    def test_only_words_to_say_go_past_the_learners_limit(self):
+    def test_only_words_to_produce_go_past_the_learners_limit(self):
         # Since #1044 a lesson's words are scheduled past "max words to
         # practice"; words only to understand wait for a free slot instead.
         from zeeguu.core.model.user_preference import UserPreference
@@ -137,43 +137,34 @@ class WordDirectionTest(ModelTestMixIn):
         assert self._lesson_teaches(self._dialogue(CAFE), [WAITERS_LINE]) == 1
         assert BasicSRSchedule.find(self._user_words()["Hvad koster det?"])
 
-    def test_a_later_lesson_where_the_learner_says_it_makes_it_to_say(self):
+    def test_a_later_lesson_where_the_learner_says_it_makes_it_to_produce(self):
         self._lesson_teaches(self._dialogue(CAFE), [WAITERS_LINE])
         assert self._user_words()["Hvad koster det?"].is_to_understand()
 
         self._lesson_teaches(self._dialogue(LATER), [WAITERS_LINE])
-        assert self._user_words()["Hvad koster det?"].direction == Direction.SAY
+        assert self._user_words()["Hvad koster det?"].direction == Direction.PRODUCE
 
-    def test_to_say_is_never_taken_back_by_a_later_lesson(self):
+    def test_to_produce_is_never_taken_back_by_a_later_lesson(self):
         later = self._dialogue(LATER)
         self._lesson_teaches(later, [("kaffe", "coffee", "En kaffe, tak.")])  # the Woman says it there
         assert self._user_words()["kaffe"].is_to_understand()
 
         self._lesson_teaches(self._dialogue(CAFE), [KAFFE])  # the learner says it
-        assert self._user_words()["kaffe"].direction == Direction.SAY
+        assert self._user_words()["kaffe"].direction == Direction.PRODUCE
 
         self._lesson_teaches(later, [KAFFE])  # only the Woman again
-        assert self._user_words()["kaffe"].direction == Direction.SAY
+        assert self._user_words()["kaffe"].direction == Direction.PRODUCE
 
-    def test_the_learners_choice_is_never_overwritten_by_a_lesson(self):
+    def test_a_check_never_turns_to_produce_back_into_to_understand(self):
         self._lesson_teaches(self._dialogue(CAFE), [WAITERS_LINE, KAFFE])
         words = self._user_words()
-        words["Hvad koster det?"].set_direction(db.session, Direction.SAY, DirectionSource.LEARNER)
-        words["kaffe"].set_direction(db.session, Direction.UNDERSTAND, DirectionSource.LEARNER)
-        db.session.commit()
-
-        self._lesson_teaches(self._dialogue(CAFE), [WAITERS_LINE, KAFFE])
-        self._lesson_teaches(self._dialogue(LATER), [WAITERS_LINE, KAFFE])
-
-        words = self._user_words()
-        assert (words["Hvad koster det?"].direction, words["Hvad koster det?"].direction_source) == (
-            Direction.SAY,
-            DirectionSource.LEARNER,
-        )
+        assert not words["kaffe"].set_direction(db.session, Direction.UNDERSTAND, DirectionSource.LLM_CHECK)
         assert (words["kaffe"].direction, words["kaffe"].direction_source) == (
-            Direction.UNDERSTAND,
-            DirectionSource.LEARNER,
+            Direction.PRODUCE,
+            DirectionSource.AUDIO_LESSON_A0,
         )
+        # the other way round is allowed
+        assert words["Hvad koster det?"].set_direction(db.session, Direction.PRODUCE, DirectionSource.LLM_CHECK)
 
     def test_a_word_the_learner_typed_in_is_not_made_to_understand_by_a_lesson(self):
         from zeeguu.core.bookmark_operations.add_word_to_study import add_word_to_study
@@ -184,7 +175,7 @@ class WordDirectionTest(ModelTestMixIn):
 
     # ---- above A0, nothing changes -----------------------------------------
 
-    def test_words_not_from_a_lesson_have_no_direction_and_read_as_to_say(self):
+    def test_words_not_from_a_lesson_have_no_direction_and_read_as_to_produce(self):
         from zeeguu.core.bookmark_operations.add_word_to_study import add_word_to_study
 
         _, typed, _ = add_word_to_study(
@@ -192,18 +183,18 @@ class WordDirectionTest(ModelTestMixIn):
         )
         assert typed.direction is None and not typed.is_to_understand()
         info = typed.as_dictionary(with_context_tokenized=False)
-        assert info["direction"] == Direction.SAY and info["direction_source"] is None
+        assert info["direction"] == "produce" and info["direction_source"] is None
 
     def test_the_word_list_shows_to_understand(self):
         self._lesson_teaches(self._dialogue(CAFE), [WAITERS_LINE])
         info = self._user_words()["Hvad koster det?"].as_dictionary(with_context_tokenized=False)
         assert info["direction"] == Direction.UNDERSTAND
-        assert info["direction_source"] == DirectionSource.LESSON
+        assert info["direction_source"] == DirectionSource.AUDIO_LESSON_A0
 
 
 class UnderstandSchedulingTest(ModelTestMixIn):
     """The learner practices production (the default practice style), so a
-    word to say is learned only by a production answer at level 4."""
+    word to produce is learned only by a production answer at level 4."""
 
     def setUp(self):
         super().setUp()
@@ -217,7 +208,7 @@ class UnderstandSchedulingTest(ModelTestMixIn):
         bookmark.user_word.preferred_bookmark = bookmark
         bookmark.user_word.meaning.validated = Meaning.VALID
         if direction:
-            bookmark.user_word.set_direction(db.session, direction, DirectionSource.LESSON)
+            bookmark.user_word.set_direction(db.session, direction, DirectionSource.AUDIO_LESSON_A0)
         db.session.commit()
         return bookmark
 
@@ -266,7 +257,7 @@ class UnderstandSchedulingTest(ModelTestMixIn):
             day += timedelta(days=2, seconds=1)
         assert user_word.is_learned()
 
-    def test_a_word_to_say_still_goes_through_level_4(self):
+    def test_a_word_to_produce_still_goes_through_level_4(self):
         bookmark = self._word()  # no direction: as every word until now
         day = datetime.now()
         for _ in range(3):
@@ -281,7 +272,7 @@ class UnderstandSchedulingTest(ModelTestMixIn):
 
 
 class LearnedReceptivelyOrProductivelyTest(UnderstandSchedulingTest):
-    """learned_receptive_time: passed level 3. learned_productive_time: passed
+    """learned_time_receptive: passed level 3. learned_time_productive: passed
     level 4 with a production answer. learned_time: done studying, at the
     top level for this word and learner."""
 
@@ -294,27 +285,27 @@ class LearnedReceptivelyOrProductivelyTest(UnderstandSchedulingTest):
             day += ONE_DAY_LATER
         return user_word, day
 
-    def test_a_word_to_say_is_learned_receptively_then_productively(self):
+    def test_a_word_to_produce_is_learned_receptively_then_productively(self):
         bookmark = self._word()
         day = datetime.now()
         for _ in range(3):
             user_word = self._answer(bookmark, day)
             day += ONE_DAY_LATER
         assert user_word.level == 4
-        assert user_word.learned_receptive_time is not None  # passed level 3
-        assert user_word.learned_productive_time is None and not user_word.is_learned()
-        receptive = user_word.learned_receptive_time
+        assert user_word.learned_time_receptive is not None  # passed level 3
+        assert user_word.learned_time_productive is None and not user_word.is_learned()
+        receptive = user_word.learned_time_receptive
 
         user_word = self._answer(bookmark, day, source=PRODUCTION)
         assert user_word.is_learned()
-        assert user_word.learned_productive_time == user_word.learned_time
-        assert user_word.learned_receptive_time == receptive  # kept
+        assert user_word.learned_time_productive == user_word.learned_time
+        assert user_word.learned_time_receptive == receptive  # kept
 
     def test_a_word_to_understand_is_learned_receptively(self):
         user_word, _ = self._learn(self._word(Direction.UNDERSTAND))
         assert user_word.is_learned() and user_word.level == TOP_RECOGNITION_LEVEL
-        assert user_word.learned_receptive_time == user_word.learned_time
-        assert user_word.learned_productive_time is None
+        assert user_word.learned_time_receptive == user_word.learned_time
+        assert user_word.learned_time_productive is None
 
     def test_a_learner_who_practices_recognition_only_learns_at_level_3(self):
         from zeeguu.core.model.user_preference import UserPreference
@@ -325,8 +316,8 @@ class LearnedReceptivelyOrProductivelyTest(UnderstandSchedulingTest):
 
         user_word, _ = self._learn(self._word())
         assert user_word.is_learned() and user_word.level == TOP_RECOGNITION_LEVEL
-        assert user_word.learned_receptive_time == user_word.learned_time
-        assert user_word.learned_productive_time is None
+        assert user_word.learned_time_receptive == user_word.learned_time
+        assert user_word.learned_time_productive is None
 
     def test_an_a0_learner_learns_words_by_listening(self):
         # A0 sessions give every word Listen_L2W_choose_L1W, whatever the
@@ -342,7 +333,7 @@ class LearnedReceptivelyOrProductivelyTest(UnderstandSchedulingTest):
 
         user_word, _ = self._learn(self._word())
         assert user_word.is_learned() and user_word.level == TOP_RECOGNITION_LEVEL
-        assert user_word.learned_receptive_time == user_word.learned_time
+        assert user_word.learned_time_receptive == user_word.learned_time
 
     def test_an_a0_word_stuck_at_level_4_is_learned_by_the_next_listening_answer(self):
         from zeeguu.core.model.user_language import UserLanguage
@@ -361,7 +352,7 @@ class LearnedReceptivelyOrProductivelyTest(UnderstandSchedulingTest):
 
         user_word = self._answer(bookmark, datetime.now() + ONE_DAY_LATER)
         assert user_word.is_learned()
-        assert user_word.learned_receptive_time == user_word.learned_time
+        assert user_word.learned_time_receptive == user_word.learned_time
 
     def test_a0_is_per_language(self):
         # A0 in Danish, B2 in French: French words still need production,
@@ -397,3 +388,19 @@ class LearnedReceptivelyOrProductivelyTest(UnderstandSchedulingTest):
             user_word = self._answer(french, day)
             day += ONE_DAY_LATER
         assert user_word.level == 4 and not user_word.is_learned()  # waits for production
+
+
+class UserLevelTest(ModelTestMixIn):
+    def test_level_says_a0_where_texts_read_it_as_a1(self):
+        from zeeguu.core.model.user_language import UserLanguage
+
+        user = UserRule().user
+        da, fr = Language.find_or_create("da"), Language.find_or_create("fr")
+        user_language = UserLanguage.find_or_create(db.session, user, da)
+        user_language.cefr_level = 0
+        db.session.add(user_language)
+        db.session.commit()
+
+        assert user.level(da) == "A0"
+        assert user.cefr_level_for_language(da) == "A1"  # for picking texts
+        assert user.level(fr) is None  # no level set for it

@@ -39,7 +39,7 @@ class UserWord(db.Model):
     study_choice = db.Column(db.Enum(*StudyChoice.ALL))
     unfit_reason = db.Column(db.Enum(*UnfitReason.ALL))
 
-    # Practiced to say (NULL, as always) or only to understand, and who
+    # Practiced to produce (NULL, as always) or only to understand, and who
     # decided it; see word_direction.py.
     direction = db.Column(db.Enum(*Direction.ALL))
     direction_source = db.Column(db.Enum(*DirectionSource.ALL))
@@ -50,8 +50,8 @@ class UserWord(db.Model):
     # When it was first learned to recognize (passed the top recognition
     # level) and to produce (passed level 4 with a production answer). Kept
     # both, whichever of them set learned_time.
-    learned_receptive_time = db.Column(db.DateTime)
-    learned_productive_time = db.Column(db.DateTime)
+    learned_time_receptive = db.Column(db.DateTime)
+    learned_time_productive = db.Column(db.DateTime)
 
     level = db.Column(db.Integer)
 
@@ -99,19 +99,29 @@ class UserWord(db.Model):
     def add_new_exercise(self, exercise):
         self.exercise_log.append(exercise)
 
+    def learner_level(self, known=None):
+        """The learner's level in this word's language (User.level). `known`
+        is a dict a list of words passes to every word, so each language is
+        looked up once."""
+        language = self.meaning.origin.language
+        if known is None:
+            return self.user.level(language)
+        key = (self.user_id, language.id)
+        if key not in known:
+            known[key] = self.user.level(language)
+        return known[key]
+
     def is_to_understand(self):
         return self.direction == Direction.UNDERSTAND
 
     def set_direction(self, session, direction, source):
-        """Practice it to say or only to understand, as `source` decided.
-        The learner's choice stands against everything else; a lesson can make
-        a word "to say" but never takes "to say" back. Returns whether it
-        changed."""
-        if source != DirectionSource.LEARNER:
-            if self.direction_source == DirectionSource.LEARNER:
-                return False
-            if direction == Direction.UNDERSTAND and self.direction == Direction.SAY:
-                return False
+        """Practice it to produce or only to understand, as `source` decided.
+        "To produce" is never taken back: a lesson or a check can make a word
+        "to produce", not the reverse. (A learner's choice, once supported,
+        would be checked first here: it stands against everything else.)
+        Returns whether it changed."""
+        if direction == Direction.UNDERSTAND and self.direction == Direction.PRODUCE:
+            return False
         if (self.direction, self.direction_source) == (direction, source):
             return False
         self.direction = direction
@@ -256,7 +266,9 @@ class UserWord(db.Model):
                 # Don't commit this change - it will be fixed on next write
                 self.preferred_bookmark = bookmarks[0]
 
-    def as_dictionary(self, schedule=None, pre_tokenized_context=None, with_context_tokenized=True):
+    def as_dictionary(
+        self, schedule=None, pre_tokenized_context=None, with_context_tokenized=True, learner_level=None
+    ):
         """
         Convert UserWord to dictionary for JSON serialization.
 
@@ -265,6 +277,9 @@ class UserWord(db.Model):
                      If not provided, will query the database (slower for batch operations).
             pre_tokenized_context: Optional pre-tokenized context from batch tokenization.
                      If not provided, will tokenize on demand (slower for batch operations).
+            learner_level: Optional, the learner's level in this word's language
+                     (User.level), so a list of words asks for it once per
+                     language instead of once per word.
             with_context_tokenized: Whether to include tokenized context (default True).
                      Set to False for list views where tokenization isn't needed - saves ~150ms per word.
         """
@@ -307,14 +322,14 @@ class UserWord(db.Model):
             can_update_schedule = next_practice_time <= _get_end_of_today()
             consecutive_correct_answers = schedule.consecutive_correct_answers
             is_last_in_cycle = schedule.get_max_interval() == schedule.cooling_interval
-            is_about_to_be_learned = schedule.is_about_to_be_learned()
+            is_about_to_be_learned = schedule.is_about_to_be_learned(learner_level)
             # only a production answer can learn it (see _may_learn_from): the
             # frontend must not celebrate a word that a recognition answer
             # leaves at level 4
             from zeeguu.core.word_scheduling.basicSR.four_levels_per_word import MAX_LEVEL
 
             learning_needs_production = bool(
-                is_about_to_be_learned and schedule.top_level() == MAX_LEVEL
+                is_about_to_be_learned and schedule.top_level(learner_level) == MAX_LEVEL
             )
             # a clean answer now moves the word up a level (fast progression)
             fast_track = schedule.is_on_fast_track()
@@ -407,7 +422,7 @@ class UserWord(db.Model):
             "scheduling_reason": scheduling_reason,
             "days_until_practice": days_until_practice,
             # "understand": practiced in recognition only (word_direction.py)
-            "direction": self.direction or Direction.SAY,
+            "direction": self.direction or Direction.PRODUCE,
             "direction_source": self.direction_source,
         }
 

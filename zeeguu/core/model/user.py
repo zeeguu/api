@@ -1317,12 +1317,14 @@ class User(db.Model):
 
         # Convert to JSON format with pre-loaded schedules and tokenized contexts
         json_words = []
+        levels = {}  # the learner's level per language, looked up once each
         for word in user_words:
             schedule = schedule_map.get(word.id)
             tokenized = context_map.get(word.id)
             json_words.append(word.as_dictionary(
                 schedule=schedule,
-                pre_tokenized_context=tokenized
+                pre_tokenized_context=tokenized,
+                learner_level=word.learner_level(levels),
             ))
 
         return json_words
@@ -1394,6 +1396,20 @@ class User(db.Model):
         if level is None:
             raise ValueError(f"no usable CEFR level for {language.code}: {lang_info.cefr_level}")
         return level
+
+    def level(self, language):
+        """
+        The learner's stored level in `language`, A0 included: "A0".."C2", or
+        None when none is set. What the learner is at, for everything that
+        depends on it beyond picking texts (A0 practice is listening only).
+
+        Unlike cefr_level_for_language, which reads A0 as A1 because it picks
+        texts and nothing is written below A1, and raises when unset.
+        """
+        try:
+            return self._stored_cefr_level(language)
+        except ValueError:
+            return None
 
     def cefr_level_for_language(self, language):
         """

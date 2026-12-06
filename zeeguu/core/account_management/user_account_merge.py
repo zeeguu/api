@@ -318,7 +318,7 @@ def _user_word_rows(user_id):
         for row in _exec(
             """
             SELECT uw.id, uw.meaning_id, uw.fit_for_study, uw.study_choice, uw.unfit_reason,
-                   uw.learned_time, uw.learned_receptive_time, uw.learned_productive_time,
+                   uw.learned_time, uw.learned_time_receptive, uw.learned_time_productive,
                    uw.direction, uw.direction_source, uw.level, uw.is_user_added,
                    uw.preferred_bookmark_id,
                    (SELECT COUNT(*) FROM bookmark b WHERE b.user_word_id = uw.id)
@@ -367,8 +367,8 @@ def _merge_user_word_pair(keep, drop):
             study_choice = COALESCE(study_choice, :choice),
             unfit_reason = COALESCE(unfit_reason, :reason),
             learned_time = COALESCE(learned_time, :learned),
-            learned_receptive_time = COALESCE(learned_receptive_time, :receptive),
-            learned_productive_time = COALESCE(learned_productive_time, :productive),
+            learned_time_receptive = COALESCE(learned_time_receptive, :receptive),
+            learned_time_productive = COALESCE(learned_time_productive, :productive),
             direction = COALESCE(direction, :direction),
             direction_source = COALESCE(direction_source, :direction_source),
             is_user_added = CASE WHEN :added = 1 THEN 1 ELSE is_user_added END,
@@ -379,8 +379,8 @@ def _merge_user_word_pair(keep, drop):
         choice=drop.study_choice,
         reason=drop.unfit_reason,
         learned=drop.learned_time,
-        receptive=drop.learned_receptive_time,
-        productive=drop.learned_productive_time,
+        receptive=drop.learned_time_receptive,
+        productive=drop.learned_time_productive,
         direction=drop.direction,
         direction_source=drop.direction_source,
         added=1 if drop.is_user_added else 0,
