@@ -215,6 +215,18 @@ def transfer_exercises(db_session, old_user_word, new_user_word):
     return len(old_exercises)
 
 
+def _learner_already_had(user_word):
+    """Whether the learner had this word before it became the target of a
+    move: every caller moves the bookmark only after transferring, so a word
+    just created for the move has no bookmark yet."""
+    return bool(
+        user_word.direction
+        or user_word.bookmarks()
+        or user_word.is_learned()
+        or user_word.study_choice is not None
+    )
+
+
 def preserve_learning_progress(db_session, old_user_word, new_user_word):
     """
     Preserve user's learning progress when switching UserWords.
@@ -241,9 +253,11 @@ def preserve_learning_progress(db_session, old_user_word, new_user_word):
 
     # Before the fit check: a word waiting for a free slot is still "to
     # understand" once a validator fix or an edit moves it. To produce (or
-    # NULL, which means the same) wins over to understand, either way.
+    # NULL, which means the same) wins over to understand, either way: a word
+    # the learner already had is never made to understand.
     if old_user_word.is_to_understand():
-        new_user_word.set_direction(db_session, old_user_word.direction, old_user_word.direction_source)
+        if not _learner_already_had(new_user_word):
+            new_user_word.set_direction(db_session, old_user_word.direction, old_user_word.direction_source)
     elif new_user_word.is_to_understand():
         new_user_word.direction = old_user_word.direction
         new_user_word.direction_source = old_user_word.direction_source

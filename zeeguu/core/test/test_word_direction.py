@@ -210,6 +210,19 @@ class WordDirectionTest(ModelTestMixIn):
         preserve_learning_progress(db.session, old, new)
         assert (new.direction, new.direction_source) == (Direction.UNDERSTAND, DirectionSource.AUDIO_LESSON_A0)
 
+    def test_a_word_to_understand_moved_onto_one_the_learner_had_leaves_it_as_it_was(self):
+        # The validator moves a lesson's "to understand" word onto a meaning
+        # the learner looked up in an article (NULL direction): it stays NULL.
+        from zeeguu.core.bookmark_operations.update_bookmark import preserve_learning_progress
+
+        old, _ = self._pair(Direction.UNDERSTAND, None)
+        looked_up = BookmarkRule(self.user).bookmark.user_word
+        db.session.commit()
+        assert looked_up.direction is None and looked_up.study_choice is None
+
+        preserve_learning_progress(db.session, old, looked_up)
+        assert (looked_up.direction, looked_up.direction_source) == (None, None)
+
     def test_moving_a_word_never_turns_to_produce_into_to_understand(self):
         from zeeguu.core.bookmark_operations.update_bookmark import preserve_learning_progress
 
