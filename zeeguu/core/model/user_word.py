@@ -8,6 +8,8 @@ from wordstats import Word
 from zeeguu.core.bookmark_quality.fit_for_study import fit_given, unfit_reason
 from zeeguu.core.model import User, Meaning
 from zeeguu.core.model.study_choice import StudyChoice, UnfitReason
+from zeeguu.core.model.word_direction import Direction, DirectionSource
+from zeeguu.core import cefr
 from zeeguu.logging import log
 
 from zeeguu.core.model.db import db
@@ -38,7 +40,19 @@ class UserWord(db.Model):
     study_choice = db.Column(db.Enum(*StudyChoice.ALL))
     unfit_reason = db.Column(db.Enum(*UnfitReason.ALL))
 
+    # Practiced to produce (NULL, as always) or only to understand, and who
+    # decided it; see word_direction.py.
+    direction = db.Column(db.Enum(*Direction.ALL))
+    direction_source = db.Column(db.Enum(*DirectionSource.ALL))
+
+    # Done studying it: set at the top level for this word and learner (see
+    # FourLevelsPerWord.top_level). What every "learned" query filters on.
     learned_time = db.Column(db.DateTime)
+    # When it was first learned to recognize (passed the top recognition
+    # level) and to produce (passed level 4 with a production answer). Kept
+    # both, whichever of them set learned_time.
+    learned_time_receptive = db.Column(db.DateTime)
+    learned_time_productive = db.Column(db.DateTime)
 
     level = db.Column(db.Integer)
 
@@ -85,6 +99,37 @@ class UserWord(db.Model):
 
     def add_new_exercise(self, exercise):
         self.exercise_log.append(exercise)
+
+    def learner_level(self, known=None):
+        """The learner's level in this word's language (User.level). `known`
+        is a dict a list of words passes to every word, so each language is
+        looked up once."""
+        language = self.meaning.origin.language
+        if known is None:
+            return self.user.level(language)
+        key = (self.user_id, language.id)
+        if key not in known:
+            known[key] = self.user.level(language)
+        return known[key]
+
+    def is_to_understand(self):
+        return self.direction == Direction.UNDERSTAND
+
+    def set_direction(self, session, direction, source):
+        """Practice it to produce or only to understand, as `source` decided.
+        "To produce" is never taken back: a lesson or a check can make a word
+        "to produce", not the reverse. (A learner's choice, once supported,
+        would be checked first here: it stands against everything else.)
+        Returns whether it changed."""
+        if direction == Direction.UNDERSTAND and self.direction == Direction.PRODUCE:
+            return False
+        if (self.direction, self.direction_source) == (direction, source):
+            return False
+        self.direction = direction
+        self.direction_source = source
+        if session:
+            session.add(self)
+        return True
 
     def should_be_studied(self):
         return self.fit_for_study and not self.is_learned()
@@ -222,7 +267,9 @@ class UserWord(db.Model):
                 # Don't commit this change - it will be fixed on next write
                 self.preferred_bookmark = bookmarks[0]
 
-    def as_dictionary(self, schedule=None, pre_tokenized_context=None, with_context_tokenized=True):
+    def as_dictionary(
+        self, schedule=None, pre_tokenized_context=None, with_context_tokenized=True, learner_level=cefr.NOT_LOOKED_UP,
+    ):
         """
         Convert UserWord to dictionary for JSON serialization.
 
@@ -231,6 +278,9 @@ class UserWord(db.Model):
                      If not provided, will query the database (slower for batch operations).
             pre_tokenized_context: Optional pre-tokenized context from batch tokenization.
                      If not provided, will tokenize on demand (slower for batch operations).
+            learner_level: Optional, the learner's level in this word's language
+                     (User.level, None for no level), so a list of words
+                     asks for it once per language instead of once per word.
             with_context_tokenized: Whether to include tokenized context (default True).
                      Set to False for list views where tokenization isn't needed - saves ~150ms per word.
         """
@@ -273,15 +323,15 @@ class UserWord(db.Model):
             can_update_schedule = next_practice_time <= _get_end_of_today()
             consecutive_correct_answers = schedule.consecutive_correct_answers
             is_last_in_cycle = schedule.get_max_interval() == schedule.cooling_interval
-            is_about_to_be_learned = schedule.is_about_to_be_learned()
+            from zeeguu.core.word_scheduling.basicSR.four_levels_per_word import MAX_LEVEL
+
+            # Once per word: it may look up the learner's level
+            top_level = schedule.top_level(learner_level)
+            is_about_to_be_learned = schedule.is_about_to_be_learned(top_level=top_level)
             # only a production answer can learn it (see _may_learn_from): the
             # frontend must not celebrate a word that a recognition answer
             # leaves at level 4
-            from zeeguu.core.model.user_preference import UserPreference
-
-            learning_needs_production = bool(
-                is_about_to_be_learned and UserPreference.practices_production(self.user)
-            )
+            learning_needs_production = bool(is_about_to_be_learned and top_level == MAX_LEVEL)
             # a clean answer now moves the word up a level (fast progression)
             fast_track = schedule.is_on_fast_track()
         else:
@@ -372,6 +422,9 @@ class UserWord(db.Model):
             ),
             "scheduling_reason": scheduling_reason,
             "days_until_practice": days_until_practice,
+            # "understand": practiced in recognition only (word_direction.py)
+            "direction": self.direction or Direction.PRODUCE,
+            "direction_source": self.direction_source,
         }
 
         return result

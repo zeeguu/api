@@ -311,9 +311,9 @@ for user, last_activity in user_activity_map:
         # The level the live generator writes word lessons at: the audio level
         # (A1 when unset, where this used to read an unset level as C2), with A0
         # mapped to A1 since there are no A0 word lessons.
-        from zeeguu.core.audio_lessons.script_generator import word_lesson_level
+        from zeeguu.core.audio_lessons.script_generator import audio_lesson_level, word_lesson_level
 
-        cefr_level = word_lesson_level(user.audio_lesson_level_for_learned_language())
+        cefr_level = word_lesson_level(audio_lesson_level(user))
 
         # The teacher speaks the native language. With no voice for it every
         # lesson fails at synthesis, so skip the user, as the live path does

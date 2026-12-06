@@ -52,6 +52,7 @@ def extract_segment_words(lesson, *, with_user_metadata):
     origin/translation strings (used by shared/public views).
     """
     words = []
+    levels = {}
     for segment in lesson.segments:
         if not (segment.segment_type == "meaning_lesson" and segment.audio_lesson_meaning):
             continue
@@ -64,7 +65,7 @@ def extract_segment_words(lesson, *, with_user_metadata):
             else None
         )
         if user_word:
-            words.append(user_word.as_dictionary())
+            words.append(user_word.as_dictionary(learner_level=user_word.learner_level(levels)))
         else:
             # The owner's view renders each word with the web's <Word>,
             # which reads from/to; a word the owner no longer has would

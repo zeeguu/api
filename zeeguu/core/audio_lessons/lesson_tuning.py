@@ -105,9 +105,9 @@ ABOVE_A0_REPETITION_CHOICES = (-1, 0, 1)
 def learner_is_a0(user) -> bool:
     """Whether the learner's next lessons are A0 ones: what their settings are
     counted in (A0 lessons repeat differently), whatever lesson they answer."""
-    from zeeguu.core.audio_lessons.script_generator import builds_on_history
+    from zeeguu.core.audio_lessons.script_generator import audio_lesson_level, builds_on_history
 
-    return builds_on_history(user.audio_lesson_level_for_learned_language())
+    return builds_on_history(audio_lesson_level(user))
 
 
 def _within(level, a0):

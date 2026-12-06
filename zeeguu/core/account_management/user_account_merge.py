@@ -318,7 +318,8 @@ def _user_word_rows(user_id):
         for row in _exec(
             """
             SELECT uw.id, uw.meaning_id, uw.fit_for_study, uw.study_choice, uw.unfit_reason,
-                   uw.learned_time, uw.level, uw.is_user_added,
+                   uw.learned_time, uw.learned_time_receptive, uw.learned_time_productive,
+                   uw.direction, uw.direction_source, uw.level, uw.is_user_added,
                    uw.preferred_bookmark_id,
                    (SELECT COUNT(*) FROM bookmark b WHERE b.user_word_id = uw.id)
                        AS bookmark_count,
@@ -345,6 +346,19 @@ def _richness(uw):
     )
 
 
+def _merged_direction(keep, drop):
+    """Only to understand when both were; otherwise to produce (NULL counts
+    as produce), with the source of the row that said so."""
+    from zeeguu.core.model.word_direction import Direction
+
+    if keep.direction == Direction.UNDERSTAND and drop.direction == Direction.UNDERSTAND:
+        return dict(direction=keep.direction, direction_source=keep.direction_source)
+    for row in (keep, drop):
+        if row.direction == Direction.PRODUCE:
+            return dict(direction=row.direction, direction_source=row.direction_source)
+    return dict(direction=None, direction_source=None)
+
+
 def _merge_user_word_pair(keep, drop):
     """Repoint everything from `drop` to `keep`, fill keep's gaps, delete drop."""
     keep_has_schedule = keep.schedule_count > 0
@@ -366,6 +380,10 @@ def _merge_user_word_pair(keep, drop):
             study_choice = COALESCE(study_choice, :choice),
             unfit_reason = COALESCE(unfit_reason, :reason),
             learned_time = COALESCE(learned_time, :learned),
+            learned_time_receptive = COALESCE(learned_time_receptive, :receptive),
+            learned_time_productive = COALESCE(learned_time_productive, :productive),
+            direction = :direction,
+            direction_source = :direction_source,
             is_user_added = CASE WHEN :added = 1 THEN 1 ELSE is_user_added END,
             preferred_bookmark_id = COALESCE(preferred_bookmark_id, :bm)
         WHERE id = :keep
@@ -374,6 +392,9 @@ def _merge_user_word_pair(keep, drop):
         choice=drop.study_choice,
         reason=drop.unfit_reason,
         learned=drop.learned_time,
+        receptive=drop.learned_time_receptive,
+        productive=drop.learned_time_productive,
+        **_merged_direction(keep, drop),
         added=1 if drop.is_user_added else 0,
         bm=drop.preferred_bookmark_id,
         keep=keep.id,

@@ -1,3 +1,4 @@
+from zeeguu.core import cefr
 from datetime import datetime
 import copy
 import json
@@ -29,6 +30,12 @@ from zeeguu.logging import log
 # as the default made every such user re-query once per article.
 _UNRESOLVED = object()
 
+
+
+def reading_level(user):
+    """The level of the crawled articles the learner reads, A1..C2, or None
+    when no level is set. A0 reads A1: no article is written below it."""
+    return cefr.readable(user.level(user.learned_language))
 
 class UserArticle(db.Model):
     """
@@ -941,10 +948,7 @@ class UserArticle(db.Model):
         # (teacher, user_language) and was previously asked once per article --
         # 5 teacher lookups and 3 user_language lookups per article, measured.
         is_teacher = user.isTeacher()
-        try:
-            user_cefr_level = user.cefr_level_for_learned_language()
-        except Exception:
-            user_cefr_level = None
+        user_cefr_level = reading_level(user)
 
         for article in articles:
             if select_appropriate:
@@ -1032,10 +1036,7 @@ class _PagePrefetch:
         # Per-user facts: each hits the db, and each used to be asked per article.
         self.is_teacher = user.isTeacher() if is_teacher is None else is_teacher
         if user_cefr_level is _UNRESOLVED:
-            try:
-                user_cefr_level = user.cefr_level_for_learned_language()
-            except Exception:
-                user_cefr_level = None
+            user_cefr_level = reading_level(user)
 
         self.user_articles = UserArticle.find_all_for_articles(user, article_ids)
         # The rating box lives inside the reader, which fetches its article on

@@ -167,7 +167,9 @@ class DailyLessonGenerator:
         # Get user's languages and CEFR level
         origin_language = user.learned_language.code
         translation_language = user.native_language.code
-        cefr_level = user.audio_lesson_level_for_learned_language()
+        from zeeguu.core.audio_lessons.script_generator import audio_lesson_level
+
+        cefr_level = audio_lesson_level(user)
 
         # The learner's dialect, narrowed to a variety that actually changes the
         # voice so that choosing the one already in effect does not fork the shared

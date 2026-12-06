@@ -1317,12 +1317,14 @@ class User(db.Model):
 
         # Convert to JSON format with pre-loaded schedules and tokenized contexts
         json_words = []
+        levels = {}  # the learner's level per language, looked up once each
         for word in user_words:
             schedule = schedule_map.get(word.id)
             tokenized = context_map.get(word.id)
             json_words.append(word.as_dictionary(
                 schedule=schedule,
-                pre_tokenized_context=tokenized
+                pre_tokenized_context=tokenized,
+                learner_level=word.learner_level(levels),
             ))
 
         return json_words
@@ -1382,43 +1384,23 @@ class User(db.Model):
     def word_count(self):
         return len(self.user_words())
 
-    def _stored_cefr_level(self, language):
-        """The stored level as A0..C2; ValueError when there is none to use."""
+    def level(self, language):
+        """
+        The learner's level in `language` as stored: "A0".."C2", or None when
+        none is set (or the stored value is unusable). The one notion of a
+        learner's level. A0 learners get no crawled articles; where articles
+        are picked, the caller maps A0 to the easiest texts there are
+        explicitly (cefr.readable).
+        """
         from zeeguu.core.model import UserLanguage
 
+        if language is None:
+            return None
         try:
-            lang_info = UserLanguage.with_language_id(language.id, self)
+            user_language = UserLanguage.with_language_id(language.id, self)
         except NoResultFound:
-            raise ValueError(f"no user_language for {language.code}")
-        level = cefr.from_number(lang_info.cefr_level)
-        if level is None:
-            raise ValueError(f"no usable CEFR level for {language.code}: {lang_info.cefr_level}")
-        return level
-
-    def cefr_level_for_language(self, language):
-        """
-        The level to pick texts by: A1..C2. Raises ValueError when none is set;
-        callers fall back to a default.
-
-        A0 reads as A1. Nothing is written below A1, and every caller of this
-        compares against the levels articles are written at, so an A0 learner
-        reads the easiest texts there are. Only the audio lessons go below A1,
-        and they ask for audio_lesson_level_for_learned_language instead.
-        """
-        return cefr.readable(self._stored_cefr_level(language))
-
-    def cefr_level_for_learned_language(self):
-        return self.cefr_level_for_language(self.learned_language)
-
-    def audio_lesson_level_for_learned_language(self):
-        """
-        The level to write audio lessons at, A0 included. A1 when none is set:
-        before NULL meant unset, an unset level read as C2 here.
-        """
-        try:
-            return self._stored_cefr_level(self.learned_language)
-        except ValueError:
-            return "A1"
+            return None
+        return cefr.from_number(user_language.cefr_level)
 
     def get_all_languages(self):
         """Get all languages that this user has words in."""

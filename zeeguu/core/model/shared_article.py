@@ -1,3 +1,4 @@
+from zeeguu.core import cefr
 from datetime import datetime, timedelta
 
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, func
@@ -140,10 +141,10 @@ class SharedArticle(db.Model):
         has no declared level there yet.
         """
         delivery_language = recipient.learned_language
-        try:
-            level = recipient.cefr_level_for_language(delivery_language)
-        except Exception:
-            level = "A2"
+        # Delivered as an article simplified to the level, stored at A1..C2
+        # (article.cefr_level); a whole article has no meaningful A0 version,
+        # so A0 gets A1, the easiest.
+        level = cefr.readable(recipient.level(delivery_language)) or "A2"
         return delivery_language, level
 
     @classmethod

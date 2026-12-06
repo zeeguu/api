@@ -215,6 +215,18 @@ def transfer_exercises(db_session, old_user_word, new_user_word):
     return len(old_exercises)
 
 
+def _learner_already_had(user_word):
+    """Whether the learner had this word before it became the target of a
+    move: every caller moves the bookmark only after transferring, so a word
+    just created for the move has no bookmark yet."""
+    return bool(
+        user_word.direction
+        or user_word.bookmarks()
+        or user_word.is_learned()
+        or user_word.study_choice is not None
+    )
+
+
 def preserve_learning_progress(db_session, old_user_word, new_user_word):
     """
     Preserve user's learning progress when switching UserWords.
@@ -222,6 +234,8 @@ def preserve_learning_progress(db_session, old_user_word, new_user_word):
     Transfers:
     - Level (spaced repetition level 0-3)
     - The learner's own "use in exercises" opt-in, if they made one
+    - Which way it is practiced (direction, word_direction.py), "to produce"
+      winning if the new word already has one
 
     Being fit for study is not an opt-in: fit_for_study is computed from the
     pair, and the new pair gets its own. Treating it as one forced the
@@ -236,6 +250,18 @@ def preserve_learning_progress(db_session, old_user_word, new_user_word):
     """
     old_fit_for_study = old_user_word.fit_for_study
     old_level = old_user_word.level
+
+    # Before the fit check: a word waiting for a free slot is still "to
+    # understand" once a validator fix or an edit moves it. To produce (or
+    # NULL, which means the same) wins over to understand, either way: a word
+    # the learner already had is never made to understand.
+    if old_user_word.is_to_understand():
+        if not _learner_already_had(new_user_word):
+            new_user_word.set_direction(db_session, old_user_word.direction, old_user_word.direction_source)
+    elif new_user_word.is_to_understand():
+        new_user_word.direction = old_user_word.direction
+        new_user_word.direction_source = old_user_word.direction_source
+        db_session.add(new_user_word)
 
     if not old_fit_for_study:
         print(f"[UPDATE_BOOKMARK] Old word was not fit for study, no progress to preserve")

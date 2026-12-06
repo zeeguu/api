@@ -23,6 +23,7 @@ import re
 from langdetect import detect
 import json
 from zeeguu.logging import log
+from zeeguu.core import cefr
 
 import os
 import math
@@ -518,15 +519,12 @@ def _version_at_level(original, level):
 
 
 def _resolve_target_cefr_level(user, target_language, target_language_str):
-    """The CEFR level the user reads at in target_language, defaulting to A1 on error."""
-    try:
-        user_level = user.cefr_level_for_language(target_language)
-        log(f"User {user.id} CEFR level for {target_language_str}: {user_level}")
-        return user_level
-    except Exception as e:
-        log(f"Error getting CEFR level for user {user.id} in {target_language_str}: {e}")
-        log("Defaulting to A1 level")
-        return "A1"
+    """The CEFR level the user reads at in target_language, A1 when unset."""
+    # The adapted article is stored as an article, at A1..C2
+    # (article.cefr_level): A0 reads the easiest, A1.
+    user_level = cefr.readable(user.level(target_language)) or "A1"
+    log(f"User {user.id} reading level for {target_language_str}: {user_level}")
+    return user_level
 
 
 def _resolve_translation_source(article_id, url, target_language):
@@ -827,10 +825,9 @@ def simplify_article(article_id):
     # Get the current user's CEFR level
 
     user = User.find_by_id(flask.g.user_id)
-    try:
-        user_level = user.cefr_level_for_learned_language()
-    except:
-        user_level = "A2"  # Default to A2 if not set or error
+    # Simplified versions are articles, at A1..C2 (article.cefr_level): A0
+    # reads the easiest, A1. A2 when no level is set.
+    user_level = cefr.readable(user.level(user.learned_language)) or "A2"
 
     # Check if already simplified (check for user's specific level)
     existing_simplified = [

@@ -107,10 +107,12 @@ def learned_user_words_as_dicts(user, count, language_id=None):
         schedule_map = {s.user_word_id: s for s in schedules}
 
     # Skip tokenization for list view - saves ~150ms per word (Stanza ML processing)
+    levels = {}
     json_words = [
         word.as_dictionary(
             schedule=schedule_map.get(word.id),
-            with_context_tokenized=False
+            with_context_tokenized=False,
+            learner_level=word.learner_level(levels),
         )
         for word in learned_words
     ]

@@ -395,6 +395,7 @@ def user_words_as_dicts(user_words, tokenize=True):
 
     dicts = []
     words_to_delete = []
+    levels = {}  # the learner's level per language, looked up once each
 
     for user_word in user_words:
         if not user_word.ensure_preferred_bookmark(db.session):
@@ -407,6 +408,7 @@ def user_words_as_dicts(user_words, tokenize=True):
                 schedule=schedule,
                 pre_tokenized_context=tokenized_context,
                 with_context_tokenized=tokenize,
+                learner_level=user_word.learner_level(levels),
             ))
         except ValueError as e:
             # This means validate_data_integrity() couldn't repair the issue
