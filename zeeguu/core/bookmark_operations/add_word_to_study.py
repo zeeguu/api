@@ -38,6 +38,14 @@ def word_position_in(word, context, from_lang):
     return validation["position_data"]
 
 
+def _no_free_slot(user, language):
+    from zeeguu.core.model import UserPreference
+
+    return BasicSRSchedule.scheduled_user_words_count(
+        user, language
+    ) >= UserPreference.get_max_words_to_schedule(user)
+
+
 def add_word_to_study(
     db_session,
     user,
@@ -65,9 +73,10 @@ def add_word_to_study(
     word looked up once and never touched since is taken. Unlike a typed-in
     word it makes no study choice for the learner, so the quality checks
     apply: a whole sentence or a two-letter word is added but not studied.
-    Like a typed-in word, it is scheduled even past the learner's "max words
-    to practice": the lesson just taught it, and the exercises after it
-    should have it.
+    Like a typed-in word, a word the lesson had the learner say is scheduled
+    even past the learner's "max words to practice": the lesson just taught
+    it, and the exercises after it should have it. A word only to understand
+    is not: at the limit it is added, and waits for a free slot.
 
     translation_service: who produced the translation (a TranslationService
     name); by default the learner (MANUAL) or the audio lesson.
@@ -154,6 +163,13 @@ def add_word_to_study(
         user_word.choose(db_session, StudyChoice.STUDY)
     if from_audio_lesson and direction:
         user_word.set_direction(db_session, direction, DirectionSource.LESSON)
+
+    if from_audio_lesson and user_word.is_to_understand() and _no_free_slot(user, from_lang):
+        # Only the words the lesson had the learner say go past the limit;
+        # one only to understand waits for a free slot, like a looked-up word
+        # (BasicSRSchedule.user_words_not_scheduled).
+        db_session.add(user_word)
+        return bookmark, user_word, None
 
     schedule = FourLevelsPerWord.find_or_create(db_session, user_word)
     if schedule is None:

@@ -51,7 +51,8 @@ class FourLevelsPerWord(BasicSRSchedule):
         waits for production exercises that do not come. That is a word only
         to understand (word_direction.py), and every word of a learner who
         practices recognition only (UserPreference.practices_production: their
-        practice style, or A0, whose sessions are listening only).
+        practice style, or A0 in the word's language, whose sessions are
+        listening only).
 
         TODO: a word learned receptively stays learned when the learner turns
         production on later; whether it comes back for production is still to
@@ -60,7 +61,7 @@ class FourLevelsPerWord(BasicSRSchedule):
         from zeeguu.core.model.user_preference import UserPreference
 
         if self.user_word.is_to_understand() or not UserPreference.practices_production(
-            self.user_word.user
+            self.user_word.user, self.user_word.meaning.origin.language
         ):
             return TOP_RECOGNITION_LEVEL
         return MAX_LEVEL

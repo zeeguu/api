@@ -141,7 +141,7 @@ def schedule_words_from_lesson(db_session, user, dialogue):
     Put the words the lesson taught on the learner's study list, each to say
     or only to understand (direction_in). Words they already have are left as
     they are, except that one the learner now says becomes "to say". Returns
-    how many were added.
+    how many were scheduled.
     """
     from zeeguu.core.bookmark_operations.add_word_to_study import add_word_to_study
 

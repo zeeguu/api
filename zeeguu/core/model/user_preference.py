@@ -231,25 +231,20 @@ class UserPreference(db.Model):
     PRODUCTION_FAMILIES = frozenset({"typing", "flashcards_word"})
 
     @classmethod
-    def practices_production(cls, user: User):
-        """Whether the learner's practice includes producing words, not only
-        recognizing them: never at A0, otherwise from the grid when one is
-        saved, else from the families. Unset families mean all of them, as in
-        the web.
+    def practices_production(cls, user: User, language=None):
+        """Whether the learner's practice of words in `language` (by default
+        the one they learn now) includes producing them, not only recognizing
+        them: never at A0 in that language, otherwise from the grid when one
+        is saved, else from the families. Unset families mean all of them, as
+        in the web.
 
-        Remembered on the user object for the rest of the request: a word list
-        asks it for every word about to be learned."""
+        Remembered on the user object for the rest of the request, the A0 part
+        per language: a word list asks it for every word about to be learned."""
+        if cls._is_a0_in(user, language or user.learned_language):
+            return False
         cached = getattr(user, "_practices_production", None)
         if cached is not None:
             return cached
-        # An A0 learner's sessions are listening only, whatever the practice
-        # style (web: assignBookmarksToA0Exercises gives every word
-        # Listen_L2W_choose_L1W): no production answer ever comes.
-        from zeeguu.core.audio_lessons.lesson_tuning import learner_is_a0
-
-        if user.learned_language is not None and learner_is_a0(user):
-            user._practices_production = False
-            return False
         grid = PracticeGrid.parse(cls._newest_value(user, cls.PRACTICE_GRID))
         if grid is not None:
             user._practices_production = grid.practices_production()
@@ -259,6 +254,25 @@ class UserPreference(db.Model):
         chosen = set(families.split(",")) if families else set(cls.EXERCISE_FAMILY_CHOICES)
         user._practices_production = bool(chosen & cls.PRODUCTION_FAMILIES)
         return user._practices_production
+
+    @classmethod
+    def _is_a0_in(cls, user: User, language):
+        """Whether the learner is at A0 in `language`. A0 sessions are
+        listening only, whatever the practice style (web:
+        assignBookmarksToA0Exercises gives every word Listen_L2W_choose_L1W),
+        so no production answer ever comes. Per language: A0 in Danish and B2
+        in French is a learner who produces French words."""
+        if language is None:
+            return False
+        known = user.__dict__.setdefault("_a0_by_language_id", {})
+        if language.id not in known:
+            from zeeguu.core.audio_lessons.script_generator import builds_on_history
+
+            try:
+                known[language.id] = builds_on_history(user._stored_cefr_level(language))
+            except ValueError:  # no level for it: not A0
+                known[language.id] = False
+        return known[language.id]
 
     @classmethod
     def _newest_value(cls, user: User, key: str):
