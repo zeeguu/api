@@ -21,7 +21,8 @@ Length is not a level but the learner's setting, in minutes
 asks for a lesson between that length and a few minutes more, and fills it
 with rehearsal of the learner's earlier dialogues when the new words alone are
 done sooner: a lesson that came out shorter than asked made one learner miss
-their 10-minute daily goal (20 Nov 2026).
+their 10-minute daily goal (20 Nov 2026). The length also sets how far the
+situation of the lesson goes (exchanges_for).
 """
 
 from dataclasses import asdict, dataclass, replace
@@ -215,6 +216,34 @@ def lesson_minutes_for(user, language) -> int:
 
 def lines_for(minutes) -> int:
     return round(minutes * 60 / SECONDS_PER_LINE)
+
+
+# How far an A0 lesson's situation goes: how many of its steps (exchanges) the
+# dialogue has. A short lesson is one exchange: ask for a coffee. A longer one
+# goes on to the next steps of the same situation: then pay, then say goodbye.
+# One exchange for every 5 minutes the lesson has left once the review of what
+# is due is counted, from 1 to 3:
+#
+#     minutes left:  5   10   15   20   25
+#     exchanges:     1    2    3    3    3
+#
+# So on a first lesson, with nothing to review, the length is new material
+# (a learner found 10 minutes on three words too long, 23 Nov 2026); on a
+# later lesson with much to review, the review takes the time and the lesson
+# is one exchange, as before. 5 minutes is the shortest length, which a
+# lesson of one exchange fills. 3 at most: more is more new words than an
+# absolute beginner can keep from one lesson, and a situation rarely has more
+# natural steps; past it, the review fills the rest.
+MINUTES_PER_EXCHANGE = 5
+MAX_EXCHANGES = 3
+
+
+def exchanges_for(minutes, review_lines=0) -> int:
+    """How many exchanges the dialogue of an A0 lesson of `minutes` has, when
+    the review of what is due takes `review_lines` voice lines
+    (lesson_review.due_lines)."""
+    left = round(minutes - review_lines * SECONDS_PER_LINE / 60)
+    return max(1, min(MAX_EXCHANGES, left // MINUTES_PER_EXCHANGE))
 
 
 def prompt_values(tuning: LessonTuning, minutes: int) -> dict:

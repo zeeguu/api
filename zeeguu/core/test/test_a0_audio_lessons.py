@@ -269,7 +269,7 @@ class StoredDialogueTest(ModelTestMixIn):
         new_challenge = Challenge("The waiter asks what you want. Ask for a coffee.", Utterance("man", "Hvad skal det være?"), Utterance("woman", "En kaffe, tak."))
         lesson = GeneratedScript(
             "Teacher: At the café. [1 seconds]", "claude-sonnet-5-5", "v4", dialogue,
-            "Teacher: At the café.", (earlier_challenge.id,), (new_challenge,),
+            "Teacher: At the café.", (earlier_challenge.id,), (new_challenge,), exchanges=2,
         )
         generator = daily_lesson_generator.DailyLessonGenerator()
         generator._voice_synthesizer = MagicMock(get_audio_duration=MagicMock(return_value=600))
@@ -283,6 +283,9 @@ class StoredDialogueTest(ModelTestMixIn):
         assert row.learner_character == "woman"
         assert row.dialogue_script == dialogue.script
         assert row.marked_script == "Teacher: At the café."
+        # What was asked is recorded with the lesson, so lessons can be compared.
+        assert row.tuning["exchanges"] == 2
+        assert row.tuning["minutes"] == 10
 
         from zeeguu.core.model.audio_lesson_review import AudioLessonReview
 
@@ -468,6 +471,71 @@ def test_each_of_the_two_calls_records_its_own_model(monkeypatch):
     assert generated.prompt_version == "a0_dialogue_lesson-v6"
     assert generated.dialogue.model_name == "deepseek-chat"
     assert generated.dialogue.script.startswith("Woman: Hej!")
+
+
+def _a0_lesson_prompts(monkeypatch, minutes, heard=()):
+    """The prompts an A0 lesson of `minutes` sends: the dialogue's, the lesson's."""
+    from zeeguu.core.audio_lessons import script_generator
+
+    prompts = []
+    answers = iter([
+        "Woman: Hej! Hvad vil du have?\nMan: En kaffe, tak.",
+        "Ordering a coffee\n\nTeacher: You are in a café.\n[dialogue]\n",
+    ])
+
+    def answer(prompt, **kwargs):
+        prompts.append(prompt)
+        return next(answers), "claude-sonnet-5-5"
+
+    monkeypatch.setattr(script_generator, "generate_script_in_languages", answer)
+    _, generated = script_generator.generate_dialogue_script(
+        "da", "en", "at a café", "situation", cefr_level="A0", heard=list(heard),
+        learner_character="man", lesson_minutes=minutes,
+    )
+    return prompts, generated
+
+
+@pytest.mark.parametrize("minutes, steps, exchanges", [
+    (5, "the first step of the situation", 1),
+    (10, "the first two steps of the situation", 2),
+    (25, "the first three steps of the situation", 3),
+])
+def test_a_longer_first_lesson_asks_for_more_of_the_situation(monkeypatch, minutes, steps, exchanges):
+    # Nothing to review on a first lesson: the length goes to the situation.
+    (dialogue_prompt, _), generated = _a0_lesson_prompts(monkeypatch, minutes)
+    assert steps in dialogue_prompt
+    assert generated.exchanges == exchanges
+    assert generated.dialogue.prompt_version == "a0_dialogue-v2"
+
+
+def test_with_much_due_for_review_a_long_lesson_is_one_exchange(monkeypatch):
+    from datetime import datetime, timedelta
+
+    from zeeguu.core.audio_lessons.lesson_script.challenges import Challenge, Utterance
+
+    # 30 answers heard three days ago, all due: about 8 minutes of review.
+    challenges = tuple(
+        (n, Challenge(None, Utterance("teacher", f"How do you say {n}?"), Utterance("man", f"ord {n}")))
+        for n in range(30)
+    )
+    earlier = HeardLesson(
+        "At the bakery", Counter({"brød": 1}), "man", 1, datetime.utcnow() - timedelta(days=3), (), challenges,
+    )
+    (dialogue_prompt, _), generated = _a0_lesson_prompts(monkeypatch, 10, [earlier])
+    assert "the first step of the situation" in dialogue_prompt
+    assert generated.exchanges == 1
+
+
+def test_a_dialogue_of_two_steps_may_be_longer_than_six_lines(monkeypatch):
+    from zeeguu.core.audio_lessons import script_generator
+
+    eight = "\n".join(["Woman: Hej!", "Man: Hej."] * 4)
+    monkeypatch.setattr(
+        script_generator, "generate_script_in_languages", lambda *a, **k: (eight, "claude-sonnet-5-5")
+    )
+    assert script_generator._dialogue_for_beginner("da", "en", "at a café", [], "Man", 2).script == eight
+    with pytest.raises(Exception, match="not 2-6"):
+        script_generator._dialogue_for_beginner("da", "en", "at a café", [], "Man", 1)
 
 
 def test_a_lesson_written_in_one_call_has_no_dialogue_record():
