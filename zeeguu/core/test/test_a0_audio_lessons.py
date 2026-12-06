@@ -505,7 +505,7 @@ def test_a_longer_first_lesson_asks_for_more_of_the_situation(monkeypatch, minut
     (dialogue_prompt, _), generated = _a0_lesson_prompts(monkeypatch, minutes)
     assert steps in dialogue_prompt
     assert generated.exchanges == exchanges
-    assert generated.dialogue.prompt_version == "a0_dialogue-v2"
+    assert generated.dialogue.prompt_version == "a0_dialogue-v3"
 
 
 def test_with_much_due_for_review_a_long_lesson_is_one_exchange(monkeypatch):

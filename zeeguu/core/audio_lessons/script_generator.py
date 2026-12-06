@@ -835,7 +835,7 @@ MIN_MARKED_ANSWERS = 8
 # wrote one exchange whatever the length, so a longer lesson only had more
 # review, and a first one, with nothing to review, the same few words for
 # ten minutes (zeeguu/api#1042).
-A0_DIALOGUE_PROMPT = "a0_dialogue--natural_exchange-v2.txt"
+A0_DIALOGUE_PROMPT = "a0_dialogue--natural_exchange-v3.txt"
 
 # The steps of the situation, as the dialogue prompt asks for them:
 # "Write the first two steps of the situation".
