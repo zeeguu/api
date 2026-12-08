@@ -178,10 +178,9 @@ class DailyLessonGenerator:
             user, language, timezone_offset
         ):
             # Today's lessons were made and then deleted (More > Delete)
-            return {
-                "error": "You've had today's lessons. A new one comes tomorrow.",
-                "status_code": 429,
-            }
+            message = "You've had today's lessons. A new one comes tomorrow."
+            # message: what the app's rate-limit notice shows (buildRateLimitError)
+            return {"error": message, "message": message, "status_code": 429}
 
         # Select words for the lesson (only required for vocabulary lessons)
         is_dialogue = canonical_suggestion and lesson_type in ("topic", "situation")
