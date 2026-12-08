@@ -1,5 +1,6 @@
+from zeeguu.api.test.fixtures import LoggedInClient, client as raw_client
 from zeeguu.api.test.fixtures import logged_in_client as client
-from zeeguu.core.model import Session, User
+from zeeguu.core.model import User
 from zeeguu.core.model.db import db
 
 PASSWORD = "test"  # LoggedInClient's
@@ -14,10 +15,14 @@ def _change(client, current=PASSWORD, new=NEW_PASSWORD):
 
 
 def _other_session(client):
-    session = Session.create_for_user(User.find(client.email))
-    db.session.add(session)
-    db.session.commit()
-    return session.uuid
+    response = client.client.post(f"/session/{client.email}", data=dict(password=PASSWORD))
+    return response.get_json()["session"]
+
+
+def _is_valid(client, session):
+    # Drop the cookie /session set, so only the query param is in play
+    client.client.delete_cookie("chocolatechip")
+    return client.client.get(f"/validate?session={session}").status_code == 200
 
 
 def test_change_password_with_the_current_one(client):
@@ -49,8 +54,32 @@ def test_too_short_new_password_is_refused(client):
 
 def test_other_sessions_end_and_this_one_stays(client):
     other = _other_session(client)
+    assert _is_valid(client, other)  # now in the session cache too
 
     _change(client)
 
-    assert Session.query.filter_by(uuid=other).first() is None
-    assert client.get("/get_user_details")["email"] == client.email
+    assert not _is_valid(client, other)
+    assert _is_valid(client, client.session)
+
+
+def test_unverified_user_can_change_it(client):
+    # Whoever never got the verification mail likely can't get a reset code either.
+    user = User.find(client.email)
+    user.email_verified = False
+    db.session.commit()
+
+    assert _change(client).status_code == 200
+
+
+def test_password_stored_mangled_by_an_old_client_is_accepted(raw_client):
+    # Typed "secret+1&x"; the old unencoded signup stored "secret 1".
+    user = LoggedInClient(raw_client, email="i@mir.lu", password="secret 1")
+
+    assert _change(user, current="secret+1&x").status_code == 200
+    assert User.authorize("i@mir.lu", NEW_PASSWORD) is not None
+
+
+def test_old_form_does_not_let_a_prefix_in(raw_client):
+    user = LoggedInClient(raw_client, email="i@mir.lu", password="secret+1&x")
+
+    assert _change(user, current="secret 1").status_code == 400

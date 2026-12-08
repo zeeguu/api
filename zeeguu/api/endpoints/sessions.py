@@ -33,6 +33,14 @@ def _as_old_clients_sent(password):
     return unquote_plus(password.split("&", 1)[0])
 
 
+def authorize_as_typed_or_as_old_clients_sent(email, password):
+    """User.authorize, also accepting the password as old clients stored it."""
+    user = User.authorize(email, password)
+    if user is None and _as_old_clients_sent(password) not in (None, "", password):
+        user = User.authorize(email, _as_old_clients_sent(password))
+    return user
+
+
 @api.route("/session/<email>", methods=["POST"])
 @cross_domain
 def get_session(email):
@@ -58,9 +66,7 @@ def get_session(email):
         return make_error(401, "Invalid credentials")
 
     log(f"LOGIN: email='{email}' - Email exists, attempting authorization")
-    user = User.authorize(email, password)
-    if user is None and _as_old_clients_sent(password) not in (None, "", password):
-        user = User.authorize(email, _as_old_clients_sent(password))
+    user = authorize_as_typed_or_as_old_clients_sent(email, password)
 
     if user is None:
         log(f"LOGIN FAILED: email='{email}' - User.authorize() returned None (invalid credentials)")
