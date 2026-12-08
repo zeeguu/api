@@ -511,6 +511,39 @@ def confirm_email_change():
     return "OK"
 
 
+@api.route("/change_password", methods=["POST"])
+@cross_domain
+@requires_session
+def change_password():
+    """
+    Change the logged-in user's password by giving the current one.
+
+    The current password is what proves the person here, as it does for the
+    email change: a session alone (a stolen cookie) must not be able to lock
+    the owner out. Unlike /send_code + /reset_password this needs no mail, so
+    it still works for people whose school mail server swallows our codes.
+    Someone who has forgotten the current password uses the reset flow.
+    """
+    user = User.find_by_id(flask.g.user_id)
+    current_password = request.form.get("current_password")
+    new_password = request.form.get("new_password")
+
+    if user.is_anonymous():
+        return bad_request("Anonymous accounts set a password by upgrading the account")
+    if not current_password or not new_password:
+        return bad_request("Current and new password are required")
+    if User.authorize(user.email, current_password) is None:
+        return bad_request("Wrong password")
+    if password_is_too_short(new_password):
+        return bad_request("Password is too short")
+
+    user.update_password(new_password)
+    end_other_sessions(user, keep_session_uuid=flask.g.session_uuid)
+    db_session.commit()
+    log(f"PASSWORD CHANGED: user_id={user.id}")
+    return "OK"
+
+
 @api.route("/send_code/<email>", methods=["POST"])
 @cross_domain
 def send_code(email):

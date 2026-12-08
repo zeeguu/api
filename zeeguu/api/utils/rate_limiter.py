@@ -162,6 +162,14 @@ RATE_LIMITS = {
         Limit("100 per minute;600 per hour", count="failures"),
     ),
 
+    # Changing the password with the current one. A wrong current password is
+    # a failure, so this is what stops a stolen session from guessing it.
+    # Keyed on the account for the same reason as the email change.
+    "endpoints.change_password": (
+        Limit("10 per hour", key="user", count="failures"),
+        Limit("100 per minute;600 per hour", count="failures"),
+    ),
+
     # Account creation. A whole school onboarding at once has to fit under
     # this, which is why it is generous: invite codes, not this limit, are the
     # primary protection against mass bot registration.
