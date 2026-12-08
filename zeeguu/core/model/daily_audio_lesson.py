@@ -79,6 +79,20 @@ class DailyAudioLesson(db.Model):
     # NULL until the owner first generates a share link.
     share_uuid = Column(db.String(36), unique=True, nullable=True)
 
+    # The learner's settings this lesson was made with (lesson_settings.
+    # settings_for): type, subject, pace, vocabulary choices. Compared with the
+    # settings now to tell whether a regeneration would make a different
+    # lesson. NULL for lessons made before it was kept: then only the type and
+    # subject (the columns above) are compared.
+    made_with = Column(JSON, nullable=True)
+
+    # Set when the learner regenerated today's lesson before hearing any of
+    # it: the lesson stays in the table, so it still counts towards the day's
+    # limit (lesson_settings.lessons_made_today), but is left out of today's
+    # lesson and of history, since the learner never heard it. A lesson they
+    # had started is not marked: it stays in history so they can finish it.
+    replaced_at = Column(TIMESTAMP, nullable=True)
+
     # Relationship to segments (individual meaning lessons)
     segments = relationship(
         "DailyAudioLessonSegment",
@@ -230,6 +244,11 @@ class DailyAudioLesson(db.Model):
         return self.last_completed_at is not None
 
     @property
+    def was_started(self):
+        """Has the learner heard any of it?"""
+        return bool(self.max_position_seconds or self.listened_count or self.is_completed)
+
+    @property
     def is_paused(self):
         """True when there's a saved playhead mid-lesson — independent of
         completion, since a completed lesson can be replayed and paused."""
@@ -333,7 +352,7 @@ class DailyAudioLesson(db.Model):
     def latest_for_language(cls, user, language_id):
         """Most recent lesson (any completion state) for this user + language."""
         return (
-            cls.query.filter_by(user_id=user.id, language_id=language_id)
+            cls.query.filter_by(user_id=user.id, language_id=language_id, replaced_at=None)
             .order_by(cls.id.desc())
             .first()
         )

@@ -1,7 +1,11 @@
 """Today's lesson counts as missing once the learner chose another subject,
 as long as they have not started it."""
 
+import os
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime
+from unittest.mock import patch
 
 from zeeguu.core.audio_lessons import lesson_queries
 from zeeguu.core.model.daily_audio_lesson import DailyAudioLesson
@@ -11,6 +15,18 @@ from zeeguu.core.test.model_test_mixin import ModelTestMixIn
 from zeeguu.core.test.rules.user_rule import UserRule
 
 session = db.session
+
+
+@contextmanager
+def _audio_files_for(*lessons):
+    """Lessons whose audio file is there: without it today's lesson reads as
+    missing."""
+    with tempfile.TemporaryDirectory() as folder:
+        os.makedirs(os.path.join(folder, "audio", "daily_lessons"))
+        for lesson in lessons:
+            open(os.path.join(folder, "audio", "daily_lessons", f"{lesson.id}.mp3"), "w").close()
+        with patch.object(lesson_queries, "ZEEGUU_DATA_FOLDER", folder):
+            yield folder
 
 
 class LessonSupersededBySettingsTest(ModelTestMixIn):
@@ -72,10 +88,13 @@ class LessonSupersededBySettingsTest(ModelTestMixIn):
         session.commit()
         assert not self._superseded()
 
-    def test_todays_lesson_is_none_once_superseded(self):
+    def test_todays_lesson_stays_once_superseded_and_can_be_made_again(self):
+        # Today's lesson is not hidden after a change: the app says the change
+        # applies from tomorrow and offers to make it again (lesson_settings)
         self._choose("topic", "football")
-        result = lesson_queries.get_todays_lesson_for_user(
-            self.user, include_paused=True, language=self.language
-        )
-        assert not result.get("lesson_id")
-        assert result.get("lesson") is None
+        with _audio_files_for(self.lesson):
+            result = lesson_queries.get_todays_lesson_for_user(
+                self.user, include_paused=True, language=self.language
+            )
+        assert result.get("lesson_id") == self.lesson.id
+        assert result["can_regenerate"]

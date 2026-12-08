@@ -141,7 +141,9 @@ def generate_for_user(user, lesson_type, raw_suggestion, timezone_offset):
     except ValueError as e:
         return f"skipped:invalid-subject ({e})"
 
-    result = generator.prepare_lesson_generation(user, timezone_offset, canonical, lesson_type)
+    result = generator.prepare_lesson_generation(
+        user, timezone_offset, canonical, lesson_type, raw_suggestion=raw_suggestion
+    )
 
     if result.get("lesson_id"):
         return "exists"
@@ -182,6 +184,7 @@ def generate_for_user(user, lesson_type, raw_suggestion, timezone_offset):
             canonical_suggestion=canonical,
             lesson_type=lesson_type,
             is_general=is_general,
+            made_with=result.get("made_with"),
         )
         db.session.commit()
         return "generated"

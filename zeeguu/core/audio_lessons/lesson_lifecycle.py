@@ -15,7 +15,7 @@ def delete_todays_lesson_for_user(user, timezone_offset=0, *, data_folder=None):
 
     lesson = (
         DailyAudioLesson.query.filter_by(
-            user_id=user.id, language_id=user.learned_language.id
+            user_id=user.id, language_id=user.learned_language.id, replaced_at=None
         )
         .filter(DailyAudioLesson.created_at >= start_of_today_utc)
         .filter(DailyAudioLesson.created_at <= end_of_today_utc)
