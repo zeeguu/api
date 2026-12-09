@@ -104,6 +104,8 @@ def _generate_lesson_in_background(user_id, preparation):
             canonical_suggestion=preparation.get("canonical_suggestion"),
             lesson_type=preparation.get("lesson_type"),
             is_general=preparation.get("is_general", False),
+            made_with=preparation.get("made_with"),
+            replaces_lesson_id=preparation.get("replaces_lesson_id"),
         )
     except Exception as e:
         log(f"[background_generate] Error for user {user_id}: {e}")
@@ -154,7 +156,12 @@ def generate_daily_lesson():
             canonical_suggestion = validation_result["canonical"]
             is_general_topic = validation_result["is_general"]
 
-    result = generator.prepare_lesson_generation(user, timezone_offset, canonical_suggestion, lesson_type)
+    # Today's lesson made with these settings comes back as it is; one made
+    # with other settings is made again while the day's regeneration is left
+    # (lesson_settings): so asking again with the same settings costs nothing.
+    result = generator.prepare_lesson_generation(
+        user, timezone_offset, canonical_suggestion, lesson_type, raw_suggestion=suggestion
+    )
 
     # Existing lesson found — return it directly
     if result.get("lesson_id"):

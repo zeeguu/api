@@ -112,7 +112,14 @@ class DailyLessonGenerator:
             self._lesson_builder = LessonBuilder()
         return self._lesson_builder
 
-    def prepare_lesson_generation(self, user, timezone_offset=0, canonical_suggestion=None, lesson_type="three_words_lesson"):
+    def prepare_lesson_generation(
+        self,
+        user,
+        timezone_offset=0,
+        canonical_suggestion=None,
+        lesson_type="three_words_lesson",
+        raw_suggestion=None,
+    ):
         """
         Validate and prepare for lesson generation (synchronous, fast).
         Returns either an error/existing-lesson dict, or a preparation dict
@@ -123,10 +130,25 @@ class DailyLessonGenerator:
             timezone_offset: Client's timezone offset in minutes from UTC
             canonical_suggestion: Canonicalized topic/situation (max 100 chars)
             lesson_type: Optional type ("topic" or "situation")
+            raw_suggestion: The subject as the learner typed or chose it, which
+                the lesson's settings are compared on (lesson_settings)
+
+        What it does with today's lesson (lesson_settings): none yet, it
+        prepares one; one made with the settings asked for, it returns it;
+        one made with other settings, it prepares a new one in its place
+        while the day's regeneration is left, else returns the one there is.
+        No lesson can be made once the day's limit is reached.
 
         Returns:
             Dictionary with either error info, existing lesson, or preparation data
         """
+        from zeeguu.core.audio_lessons import lesson_settings
+
+        language = user.learned_language
+        wanted = lesson_settings.settings_for(
+            user, language, lesson_type, raw_suggestion or canonical_suggestion
+        )
+        replaces_lesson_id = None
         log(
             f"[prepare_lesson_generation] Starting for user {user.id} ({user.name}), timezone_offset={timezone_offset}"
         )
@@ -136,7 +158,13 @@ class DailyLessonGenerator:
             user, timezone_offset, data_folder=ZEEGUU_DATA_FOLDER
         )
         if existing_lesson.get("lesson_id"):
-            return existing_lesson
+            lesson = DailyAudioLesson.query.get(existing_lesson["lesson_id"])
+            if not lesson_settings.settings_changed(lesson, wanted):
+                return existing_lesson
+            if not lesson_settings.regeneration_left(user, language, timezone_offset):
+                return existing_lesson
+            replaces_lesson_id = lesson.id
+            log(f"[prepare_lesson_generation] Settings changed: regenerating lesson {lesson.id}")
         elif existing_lesson.get("error") and existing_lesson.get("status_code") == 404:
             # Stale lesson record with missing audio file — delete it so we can regenerate
             log(
@@ -145,6 +173,14 @@ class DailyLessonGenerator:
             lesson_lifecycle.delete_todays_lesson_for_user(
                 user, timezone_offset, data_folder=ZEEGUU_DATA_FOLDER
             )
+
+        if replaces_lesson_id is None and not lesson_settings.regeneration_left(
+            user, language, timezone_offset
+        ):
+            # Today's lessons were made and then deleted (More > Delete)
+            message = "You've had today's lessons. A new one comes tomorrow."
+            # message: what the app's rate-limit notice shows (buildRateLimitError)
+            return {"error": message, "message": message, "status_code": 429}
 
         # Select words for the lesson (only required for vocabulary lessons)
         is_dialogue = canonical_suggestion and lesson_type in ("topic", "situation")
@@ -224,6 +260,8 @@ class DailyLessonGenerator:
             "progress_id": progress.id,
             "canonical_suggestion": canonical_suggestion,
             "lesson_type": lesson_type,
+            "made_with": wanted,
+            "replaces_lesson_id": replaces_lesson_id,
         }
 
     def select_words_for_lesson(
@@ -605,6 +643,8 @@ class DailyLessonGenerator:
         *,
         voice_variety: str,
         words_wanted: int = None,
+        made_with: dict = None,
+        replaces_lesson_id: int = None,
     ) -> dict:
         """
         Generate a daily audio lesson for the given user with specific words.
@@ -626,10 +666,18 @@ class DailyLessonGenerator:
                 whose learner asked for no particular accent
             canonical_suggestion: Optional short topic hint for the LLM
             lesson_type: Optional type ("topic" or "situation")
+            made_with: The learner's settings the lesson is made with
+                (lesson_settings.settings_for); worked out here when not given
+            replaces_lesson_id: Today's lesson this one is made in place of,
+                after the learner changed its settings: once this one is saved,
+                in the same transaction, it is marked replaced if the learner
+                had not started it (hidden from today and history), and left
+                as it is if they had (it stays in history)
 
         Returns:
             Dictionary with lesson details or error information
         """
+        from zeeguu.core.audio_lessons import lesson_settings
         start_time = time.time()
         # Words whose pair the check found wrong: fixed after this lesson's
         # transaction has ended, whichever way it ends (fix_refused_pair)
@@ -648,6 +696,9 @@ class DailyLessonGenerator:
                 raw_suggestion=raw_suggestion,
                 canonical_suggestion=canonical_suggestion,
                 lesson_type=lesson_type,
+            )
+            daily_lesson.made_with = made_with or lesson_settings.settings_for(
+                user, user.learned_language, lesson_type, raw_suggestion or canonical_suggestion
             )
             db.session.add(daily_lesson)
             log(f"[generate_daily_lesson] Created daily lesson object")
@@ -803,6 +854,9 @@ class DailyLessonGenerator:
                     db.session.commit()
                 db.session.rollback()
                 return {"error": f"Failed to build daily lesson: {str(e)}"}
+
+            if replaces_lesson_id:
+                lesson_settings.retire_replaced_lesson(user, replaces_lesson_id)
 
             # Mark progress as done
             if progress:

@@ -244,7 +244,7 @@ def today_lesson_exists(user, timezone_offset=0):
     start_of_today_utc, end_of_today_utc = user_day_range_utc(timezone_offset)
     return (
         DailyAudioLesson.query.with_entities(DailyAudioLesson.id)
-        .filter_by(user_id=user.id, language_id=user.learned_language.id)
+        .filter_by(user_id=user.id, language_id=user.learned_language.id, replaced_at=None)
         .filter(DailyAudioLesson.created_at >= start_of_today_utc)
         .filter(DailyAudioLesson.created_at <= end_of_today_utc)
         .first()
@@ -256,6 +256,19 @@ def _subject(lesson_type, suggestion):
     return (lesson_type or "", (suggestion or "").strip().lower())
 
 
+def todays_lesson(user, language, timezone_offset=0):
+    """The lesson made today the learner is offered: the newest, leaving out
+    any replaced by a regeneration before being heard. None if there is none."""
+    start_of_today_utc, end_of_today_utc = user_day_range_utc(timezone_offset)
+    return (
+        DailyAudioLesson.query.filter_by(user_id=user.id, language_id=language.id, replaced_at=None)
+        .filter(DailyAudioLesson.created_at >= start_of_today_utc)
+        .filter(DailyAudioLesson.created_at <= end_of_today_utc)
+        .order_by(DailyAudioLesson.id.desc())
+        .first()
+    )
+
+
 def superseded_by_settings(lesson, user, language):
     """Has the learner chosen something else since this lesson was made, before
     hearing any of it? Then, for all practical purposes, there is no lesson for
@@ -264,10 +277,13 @@ def superseded_by_settings(lesson, user, language):
     A learner changed the topic and still got the lesson on the old one until
     the next day (Danish challenge, Nov 2026).
 
+    Only for a waiting lesson from an earlier day: today's lesson stays after a
+    change, and the learner may have it made again (lesson_settings).
+
     Only a lesson not started: at A0 the next situation is picked after a
     lesson, which changes the subscription for the next lesson, and the lesson
     just heard must not disappear then."""
-    if lesson.max_position_seconds or lesson.listened_count or lesson.is_completed:
+    if lesson.was_started:
         return False
     sub = DailyAudioSubscription.find(user, language)
     if sub is None or not sub.enabled:
@@ -284,17 +300,10 @@ def get_todays_lesson_for_user(
     if language is None:
         language = user.learned_language
 
-    start_of_today_utc, end_of_today_utc = user_day_range_utc(timezone_offset)
-
-    lesson = (
-        DailyAudioLesson.query.filter_by(user_id=user.id, language_id=language.id)
-        .filter(DailyAudioLesson.created_at >= start_of_today_utc)
-        .filter(DailyAudioLesson.created_at <= end_of_today_utc)
-        .order_by(DailyAudioLesson.id.desc())
-        .first()
-    )
-    if lesson and superseded_by_settings(lesson, user, language):
-        lesson = None
+    # Today's lesson stays after the learner changes its settings: the app
+    # says the change applies from tomorrow, and offers to make it again while
+    # the day's regeneration is left (can_regenerate below).
+    lesson = todays_lesson(user, language, timezone_offset)
 
     if not lesson:
         # No lesson today. For the app view (include_paused), if the most
@@ -309,6 +318,8 @@ def get_todays_lesson_for_user(
                 response = format_lesson_response(paused, data_folder)
                 if response.get("lesson_id"):
                     response["paused"] = True
+                    # Not today's: asking for a lesson makes today's anyway
+                    response["can_regenerate"] = False
                     response.update(
                         subscription_fields(
                             user,
@@ -331,8 +342,13 @@ def get_todays_lesson_for_user(
             ),
         }
 
+    from zeeguu.core.audio_lessons import lesson_settings
+
     response = format_lesson_response(lesson, data_folder)
     if response.get("lesson_id"):
+        response["can_regenerate"] = lesson_settings.can_regenerate(
+            lesson, user, language, timezone_offset
+        )
         response.update(
             subscription_fields(
                 user,
@@ -350,22 +366,24 @@ def get_past_daily_lessons_for_user(
 ):
     """Get past daily audio lessons for a user with pagination."""
     try:
-        start_of_today_utc, _ = user_day_range_utc(timezone_offset)
-
-        total_count = (
-            DailyAudioLesson.query.filter_by(
-                user_id=user.id, language_id=user.learned_language.id
-            )
-            .filter(DailyAudioLesson.created_at < start_of_today_utc)
-            .count()
+        # Every lesson but today's: those of earlier days, and one of today's
+        # that a regeneration replaced after the learner had started it (kept,
+        # so they can finish it). One replaced before being heard is left out.
+        language = user.learned_language
+        query = DailyAudioLesson.query.filter_by(
+            user_id=user.id, language_id=language.id, replaced_at=None
         )
+        today = todays_lesson(user, language, timezone_offset)
+        if today is not None:
+            query = query.filter(DailyAudioLesson.id != today.id)
+        else:
+            start_of_today_utc, _ = user_day_range_utc(timezone_offset)
+            query = query.filter(DailyAudioLesson.created_at < start_of_today_utc)
+
+        total_count = query.count()
 
         lessons = (
-            DailyAudioLesson.query.filter_by(
-                user_id=user.id, language_id=user.learned_language.id
-            )
-            .filter(DailyAudioLesson.created_at < start_of_today_utc)
-            .order_by(DailyAudioLesson.created_at.desc())
+            query.order_by(DailyAudioLesson.created_at.desc())
             .limit(limit)
             .offset(offset)
             .all()
