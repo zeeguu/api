@@ -4,7 +4,6 @@ Service for classifying meaning frequencies using Anthropic API.
 
 import os
 
-from anthropic import Anthropic
 
 from zeeguu.core.llm_services.prompts.meaning_frequency_classifier import (
     create_meaning_frequency_and_type_prompt,
@@ -13,7 +12,7 @@ from zeeguu.core.llm_services.prompts.meaning_frequency_classifier import (
 from zeeguu.core.model.meaning import MeaningFrequency
 from zeeguu.core.model.meaning import PhraseType
 from zeeguu.core.llm_services import models
-from zeeguu.core.llm_services import claude
+from zeeguu.core.llm_services.claude_client import SDK_DEFAULT_TIMEOUT, claude_chat
 from zeeguu.logging import log
 
 
@@ -29,7 +28,7 @@ class MeaningFrequencyClassifier:
             raise ValueError(
                 "ANTHROPIC_WORD_CLASSIFICATION_KEY environment variable not set"
             )
-        self.client = Anthropic(api_key=api_key)
+        self.api_key = api_key
 
     def classify_meanings_batch(self, meanings):
         """
@@ -51,15 +50,16 @@ class MeaningFrequencyClassifier:
             # Calculate tokens needed: ~15 tokens per result line
             max_tokens = len(meanings) * 20
 
-            response = self.client.messages.create(
+            reply = claude_chat(
+                [{"role": "user", "content": prompt}],
                 model=self.MODEL_NAME,
-                **claude.request_options(self.MODEL_NAME),
                 max_tokens=max_tokens,
-                messages=[{"role": "user", "content": prompt}],
+                timeout=SDK_DEFAULT_TIMEOUT,
+                api_key=self.api_key,
             )
 
             # Extract and validate response
-            result_text = claude.response_text(response).strip()
+            result_text = reply.text.strip()
             result_lines = [
                 line.strip() for line in result_text.split("\n") if line.strip()
             ]
@@ -117,15 +117,16 @@ class MeaningFrequencyClassifier:
         try:
             prompt = create_meaning_frequency_and_type_prompt(meaning)
 
-            response = self.client.messages.create(
+            reply = claude_chat(
+                [{"role": "user", "content": prompt}],
                 model=self.MODEL_NAME,
-                **claude.request_options(self.MODEL_NAME),
                 max_tokens=20,  # Need space for "frequency,phrase_type"
-                messages=[{"role": "user", "content": prompt}],
+                timeout=SDK_DEFAULT_TIMEOUT,
+                api_key=self.api_key,
             )
 
             # Extract and validate response
-            result = claude.response_text(response).strip().lower()
+            result = reply.text.strip().lower()
 
             # Parse comma-separated response
             if "," not in result:

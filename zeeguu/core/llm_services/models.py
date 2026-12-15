@@ -18,8 +18,8 @@ https://platform.claude.com/docs/en/about-claude/models/overview for current IDs
 """
 
 # --- Canonical model IDs — the ONLY place a raw model string appears ---
-ANTHROPIC_SONNET = "claude-sonnet-5-5"  # current Sonnet tier; thinking off via claude.request_options
-ANTHROPIC_HAIKU = "claude-haiku-5-5"  # current Haiku (fast / cheap); low-effort thinking via claude.request_options
+ANTHROPIC_SONNET = "claude-sonnet-5-5"  # current Sonnet tier; thinking off via claude_client.request_options
+ANTHROPIC_HAIKU = "claude-haiku-5-5"  # current Haiku (fast / cheap); low-effort thinking via claude_client.request_options
 DEEPSEEK_CHAT = "deepseek-chat"
 # DeepSeek's image-reading model (V4.1 Flash). deepseek-chat answers images with a 400.
 DEEPSEEK_FLASH = "deepseek-flash"

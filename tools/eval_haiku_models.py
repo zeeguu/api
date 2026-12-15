@@ -10,7 +10,7 @@ save the result (see "Read-only" below).
 
 Variants
     A  claude-haiku-4-5-20251001, exactly as production calls it today
-       (same max_tokens, same temperature via claude.sampling_options).
+       (same max_tokens, same temperature via claude_client.sampling_options).
     B  claude-haiku-5-5, thinking off ({"type": "disabled"}), default effort.
     C  claude-haiku-5-5, adaptive thinking at effort "low".
        Thinking tokens count toward max_tokens, so C gets the production
@@ -168,7 +168,7 @@ def _install_model_switch(c_thinking_headroom):
     with a version that sends the current thread's variant and records every
     call. Callers keep parsing the response exactly as in production.
     """
-    from zeeguu.core.llm_services import claude, haiku_client
+    from zeeguu.core.llm_services import claude_client, haiku_client
 
     def _create(prompt, max_tokens, temperature, timeout, stop_sequences=None):
         variant = _tls.variant
@@ -184,8 +184,8 @@ def _install_model_switch(c_thinking_headroom):
             _tls.counted.append(n)
             raise _CountOnly(n)
 
-        kwargs = dict(claude.request_options(model))
-        kwargs.update(claude.sampling_options(model, temperature))
+        kwargs = dict(claude_client.request_options(model))
+        kwargs.update(claude_client.sampling_options(model, temperature))
         if variant == "B":
             # Production's Haiku 5.5 options set effort low; B measures thinking
             # off at the model's default effort, so drop that.
@@ -214,11 +214,16 @@ def _install_model_switch(c_thinking_headroom):
             stop_sequence=response.stop_sequence,
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
-            text=claude.response_text(response),
+            text=claude_client.response_text(response),
             thinking_blocks=sum(1 for b in response.content if b.type == "thinking"),
         )
         _tls.calls.append(call)
-        return response
+        # What haiku_client._create returns since claude_chat
+        return claude_client.ClaudeReply(
+            text=claude_client.response_text(response),
+            stop_reason=response.stop_reason,
+            stop_sequence=response.stop_sequence,
+        )
 
     haiku_client._create = _create
 

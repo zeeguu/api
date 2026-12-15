@@ -11,7 +11,7 @@ from .prompts import example_sentence_fields, format_prompt, without_blanks, CUR
 from zeeguu.core.language.generate_in_language import generate_in_language
 from zeeguu.core.llm_services import models
 from zeeguu.logging import log
-from zeeguu.core.llm_services import claude
+from zeeguu.core.llm_services.claude_client import claude_chat
 
 
 # Constrained decoding for example generation: without it Sonnet 5.5 sometimes
@@ -51,16 +51,10 @@ class AnthropicService(LLMService):
         # Set timeout (default 120 seconds = 2 minutes)
         self.timeout = timeout
 
-        # Import anthropic only if we're going to use it
-        try:
-            import anthropic
-            # max_retries=None keeps the SDK default (2 retries, timeouts included)
-            retries = {} if max_retries is None else {"max_retries": max_retries}
-            self.client = anthropic.Anthropic(api_key=self.api_key, timeout=self.timeout, **retries)
-            self.model = models.ANTHROPIC_GENERAL
-        except ImportError:
-            raise ImportError("anthropic package not installed. Run: pip install anthropic")
-    
+        # None keeps the SDK default: 2 retries, timeouts included
+        self.max_retries = 2 if max_retries is None else max_retries
+        self.model = models.ANTHROPIC_GENERAL
+
     def _make_api_request(self, prompt: Dict, max_tokens: int = 1000, schema: Optional[Dict] = None) -> str:
         """Make single API request - fail fast, no retries.
 
@@ -70,25 +64,17 @@ class AnthropicService(LLMService):
 
         With `schema`, the reply is constrained to JSON matching it.
         """
-        options = claude.request_options(self.model)
-        if schema:
-            # Merged, not passed separately: request_options may carry its own
-            # output_config (Haiku 5.5's effort), and a second one is a TypeError
-            options["output_config"] = {
-                **options.get("output_config", {}),
-                "format": {"type": "json_schema", "schema": schema},
-            }
         try:
-            response = self.client.messages.create(
+            return claude_chat(
+                [{"role": "user", "content": prompt["user"]}],
                 model=self.model,
-                **options,
-                max_tokens=models.output_tokens(self.model, max_tokens),
+                max_tokens=max_tokens,
+                timeout=self.timeout,
+                api_key=self.api_key,
+                max_retries=self.max_retries,
                 system=prompt["system"],
-                messages=[
-                    {"role": "user", "content": prompt["user"]}
-                ]
-            )
-            return claude.response_text(response)
+                schema=schema,
+            ).text
         except Exception as e:
             log(f"Anthropic API failed: {e}")
             raise e

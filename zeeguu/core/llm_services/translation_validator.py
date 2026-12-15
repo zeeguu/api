@@ -34,7 +34,7 @@ from typing import Optional
 from zeeguu.logging import log
 from zeeguu.core.model.language import Language
 from zeeguu.core.llm_services import models
-from zeeguu.core.llm_services import claude
+from zeeguu.core.llm_services.claude_client import claude_chat
 from zeeguu.core.llm_services.single_translation import lists_options, pick_one
 
 logger = logging.getLogger(__name__)
@@ -120,12 +120,9 @@ class TranslationValidator:
         if ask:
             self._ask = ask
             return
-        import anthropic
-
-        api_key = os.environ.get("ANTHROPIC_API_KEY")
-        if not api_key:
+        self.api_key = os.environ.get("ANTHROPIC_API_KEY")
+        if not self.api_key:
             raise ValueError("ANTHROPIC_API_KEY not set")
-        self.client = anthropic.Anthropic(api_key=api_key, timeout=30)
 
     def validate_and_classify(
         self,
@@ -263,16 +260,17 @@ class TranslationValidator:
         return result
 
     def _ask(self, prompt, schema) -> "ValidationResult":
-        response = self.client.messages.create(
+        reply = claude_chat(
+            [{"role": "user", "content": prompt}],
             model=self.MODEL_NAME,
-            **claude.request_options(self.MODEL_NAME),
             # Replies run ~200 tokens (max 266 on 50 prod cases). A cut-off
             # reply is unparseable JSON and gets no verdict, so leave room.
             max_tokens=1000,
-            output_config={"format": {"type": "json_schema", "schema": schema}},
-            messages=[{"role": "user", "content": prompt}],
+            timeout=30,
+            api_key=self.api_key,
+            schema=schema,
         )
-        return self._parse_response(claude.response_text(response).strip())
+        return self._parse_response(reply.text.strip())
 
     @staticmethod
     def _misfit(result, word, translation, context):
@@ -425,13 +423,13 @@ class TranslationValidator:
         )
 
         try:
-            response = self.client.messages.create(
+            response_text = claude_chat(
+                [{"role": "user", "content": prompt}],
                 model=self.MODEL_NAME,
-                **claude.request_options(self.MODEL_NAME),
                 max_tokens=10,
-                messages=[{"role": "user", "content": prompt}],
-            )
-            response_text = claude.response_text(response).strip().upper()
+                timeout=30,
+                api_key=self.api_key,
+            ).text.strip().upper()
             return response_text == "YES"
 
         except Exception as e:
