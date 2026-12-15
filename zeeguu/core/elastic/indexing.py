@@ -147,9 +147,14 @@ def document_from_article(article, session, current_doc=None):
         embedding_generation_required = current_doc["content"] != article.get_content()
 
     # Check if article has disturbing content classification
-    is_disturbing = ArticleClassification.has_classification(
-        article, ClassificationType.DISTURBING
-    )
+    classifications = ArticleClassification.get_classifications(article)
+    is_disturbing = ClassificationType.DISTURBING in classifications
+    if ClassificationType.LOCAL_NEWS in classifications:
+        news_scope = "local"
+    elif ClassificationType.INTERNATIONAL_NEWS in classifications:
+        news_scope = "international"
+    else:
+        news_scope = None  # national, or crawled before the scope existed
 
     # Compute available CEFR levels (original + simplified versions)
     # Only original articles should be indexed; simplified versions share semantics
@@ -197,6 +202,9 @@ def document_from_article(article, session, current_doc=None):
         # 'news' or 'general' (the crawler's LLM label, set before indexing).
         # The News feed leaves out 'general'; those are the Evergreen tab's.
         "article_type": article.article_type,
+        # 'local' or 'international' (crawl-time LLM label); absent = national.
+        # The News feed ranks local stories lower.
+        "news_scope": news_scope,
     }
     if not embedding_generation_required and current_doc is not None:
         doc["sem_vec"] = list(current_doc["sem_vec"])

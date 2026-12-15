@@ -439,6 +439,7 @@ def assess_and_summarize(
             'original_cefr_level': str,
             'original_summary': str,
             'article_type': str | None,   # 'news' | 'general'
+            'news_scope': str | None,     # 'local' | 'national' | 'international'
             'is_disturbing': bool,
             'provider': str,
             'model_name': str,
@@ -510,6 +511,7 @@ def _parse_assessment_and_summary(result: str, provider: str, model_name: str) -
                 "ADVERTORIAL_CONTENT",
                 "DISTURBING_CONTENT",
                 "ARTICLE_TYPE",
+                "NEWS_SCOPE",
                 "ORIGINAL_LEVEL",
                 "ORIGINAL_SUMMARY",
                 "SIMPLIFIED_LEVELS",
@@ -550,6 +552,12 @@ def _parse_assessment_and_summary(result: str, provider: str, model_name: str) -
     )
     article_type_raw = _clean_text(sections.get("ARTICLE_TYPE", "")).upper()
     article_type = article_type_raw if article_type_raw in ["NEWS", "GENERAL"] else None
+    news_scope_raw = _clean_text(sections.get("NEWS_SCOPE", "")).upper()
+    news_scope = (
+        news_scope_raw.lower()
+        if news_scope_raw in ["LOCAL", "NATIONAL", "INTERNATIONAL"]
+        else None
+    )
     original_level = _clean_text(sections.get("ORIGINAL_LEVEL", ""))
     original_summary = _strip_markdown_from_summary(
         _clean_text(sections.get("ORIGINAL_SUMMARY", ""))
@@ -584,6 +592,7 @@ def _parse_assessment_and_summary(result: str, provider: str, model_name: str) -
         # and rolls back the whole crawl-time assessment. Mirrors the sibling
         # parser in simplify_and_classify below.
         "article_type": article_type.lower() if article_type else None,
+        "news_scope": news_scope,
         "is_disturbing": is_disturbing,
         "is_incomplete": is_incomplete,
         "is_advertorial": is_advertorial,
@@ -638,7 +647,7 @@ def save_assessment(session, article: Article, result: dict) -> list:
     """
     Write an ``assess_and_summarize`` result onto its article: CEFR level, type,
     summary and the per-level preview summaries. Returns the LLM classifications
-    for the caller to save.
+    (disturbing, local / international news) for the caller to save.
 
     Separate from the LLM call so the crawler can ask the LLM before it creates
     the article, and create nothing at all for what the LLM rejects.
@@ -665,12 +674,24 @@ def save_assessment(session, article: Article, result: dict) -> list:
     classifications = []
     if result["is_disturbing"]:
         classifications.append(("DISTURBING", "LLM"))
+    # National is the default and gets no label: the feed only treats local and
+    # international stories differently, and an article without a scope (crawled
+    # before the field, or the LLM skipped it) should rank like a national one.
+    scope_label = NEWS_SCOPE_CLASSIFICATIONS.get(result.get("news_scope"))
+    if scope_label:
+        classifications.append((scope_label, "LLM"))
     return classifications
+
+
+NEWS_SCOPE_CLASSIFICATIONS = {
+    "local": "LOCAL_NEWS",
+    "international": "INTERNATIONAL_NEWS",
+}
 
 
 # Prompt-version tag so the first-class AIGenerator entity records which prompt
 # produced these summaries (bump when the assess+summarize prompt changes).
-ASSESS_SUMMARY_PROMPT_VERSION = "assess_summary_v1"
+ASSESS_SUMMARY_PROMPT_VERSION = "assess_summary_v2"
 
 
 def _store_level_summaries(session, article, level_summaries, model_name, level_titles=None):

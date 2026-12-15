@@ -12,6 +12,10 @@ class ClassificationType:
     """Content classification types for articles."""
     DISTURBING = "DISTURBING"      # Violence, death, tragedy
     NEGATIVE_NEWS = "NEGATIVE_NEWS"  # Pessimistic news, economic downturns, depressing content
+    # Where a story matters, from the crawl-time LLM. National is the default and
+    # gets no label; the News feed ranks local stories lower.
+    LOCAL_NEWS = "LOCAL_NEWS"  # One town or region (a local fire, a municipal decision)
+    INTERNATIONAL_NEWS = "INTERNATIONAL_NEWS"  # Other countries, global topics
 
 
 class DetectionMethod:
@@ -36,7 +40,7 @@ class ArticleClassification(db.Model):
     article = relationship(Article)
 
     classification_type = db.Column(
-        db.Enum("DISTURBING", "NEGATIVE_NEWS"),
+        db.Enum("DISTURBING", "NEGATIVE_NEWS", "LOCAL_NEWS", "INTERNATIONAL_NEWS"),
         nullable=False
     )
     detection_method = db.Column(

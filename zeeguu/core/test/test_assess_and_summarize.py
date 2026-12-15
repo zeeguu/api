@@ -11,7 +11,7 @@ See: on-demand simplification path in
 zeeguu/core/llm_services/simplification_and_classification.py
 """
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from zeeguu.core.llm_services import simplification_and_classification as sac
 
@@ -252,3 +252,54 @@ class HaikuStopSequenceTest(TestCase):
             }
         )
         assert text == "ORIGINAL_LEVEL: B1"
+
+
+class AssessAndSummarizeNewsScopeTest(TestCase):
+    """NEWS_SCOPE: where a story matters. Local stories rank lower in the News
+    feed; the scope reaches the feed as an ArticleClassification label."""
+
+    def _run(self, scope_line):
+        response = (
+            "ORIGINAL_LEVEL: B1\n"
+            "ARTICLE_TYPE: NEWS\n"
+            f"{scope_line}\n"
+            "ORIGINAL_SUMMARY: A short summary of the article.\n"
+            "DISTURBING_CONTENT: NO\n"
+        )
+        with patch.object(sac, "_api_key_for", return_value="fake-key"), patch.object(
+            sac, "_call_simplification_llm", return_value=(response, "fake-model")
+        ):
+            return sac.assess_and_summarize("Title", "Body content", "da")
+
+    def test_scope_is_parsed_lowercase(self):
+        self.assertEqual(self._run("NEWS_SCOPE: Local")["news_scope"], "local")
+        self.assertEqual(self._run("NEWS_SCOPE: NATIONAL")["news_scope"], "national")
+        self.assertEqual(
+            self._run("NEWS_SCOPE: INTERNATIONAL")["news_scope"], "international"
+        )
+
+    def test_unknown_or_missing_scope_is_none(self):
+        self.assertIsNone(self._run("NEWS_SCOPE: REGIONAL")["news_scope"])
+        self.assertIsNone(self._run("")["news_scope"])
+
+    def _classifications_for(self, news_scope):
+        result = {
+            "original_cefr_level": "B1",
+            "article_type": "news",
+            "news_scope": news_scope,
+            "original_summary": "",
+            "is_disturbing": False,
+        }
+        with patch.object(sac, "_store_level_summaries"):
+            return sac.save_assessment(MagicMock(), MagicMock(), result)
+
+    def test_local_and_international_become_labels(self):
+        self.assertEqual(self._classifications_for("local"), [("LOCAL_NEWS", "LLM")])
+        self.assertEqual(
+            self._classifications_for("international"),
+            [("INTERNATIONAL_NEWS", "LLM")],
+        )
+
+    def test_national_and_unknown_get_no_label(self):
+        self.assertEqual(self._classifications_for("national"), [])
+        self.assertEqual(self._classifications_for(None), [])
