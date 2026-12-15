@@ -6,7 +6,7 @@ When the learner changes any of them, today's lesson no longer matches, and
 they may have it made again: at most MAX_REGENERATIONS_PER_DAY times a day,
 per learner, whatever the language. LLM and TTS costs stay predictable that way.
 
-The limit is counted in the log of lessons made (DailyLessonGeneration), one
+The limit is counted in the log of lessons made (DailyLessonGenerationLog), one
 row per lesson saved, in the transaction that saves it: a generation that
 fails counts for nothing. A lesson in a language that already had one that
 day is a regeneration, whether it replaces today's lesson or comes after the
@@ -21,7 +21,7 @@ nightly job), so no caller can get around it.
 
 from zeeguu.core.audio_lessons.lesson_queries import user_day_range_utc
 from zeeguu.core.model import DailyAudioLesson, DailyAudioSubscription
-from zeeguu.core.model.daily_lesson_generation import DailyLessonGeneration
+from zeeguu.core.model.daily_lesson_generation_log import DailyLessonGenerationLog
 from zeeguu.core.model.db import db
 from zeeguu.core.model.user_preference import UserPreference
 from zeeguu.logging import log
@@ -81,22 +81,22 @@ def settings_changed(lesson, wanted):
 def regeneration_left(user, timezone_offset=0):
     """May the learner have one more lesson made today, in any language?"""
     start, end = user_day_range_utc(timezone_offset)
-    return DailyLessonGeneration.regenerations(user, start, end) < MAX_REGENERATIONS_PER_DAY
+    return DailyLessonGenerationLog.regenerations(user, start, end) < MAX_REGENERATIONS_PER_DAY
 
 
 def generation_kind(user, language, timezone_offset=0, *, nightly=False):
-    """What making a lesson now would be (DailyLessonGeneration.kind): a
+    """What making a lesson now would be (DailyLessonGenerationLog.kind): a
     regeneration when the language already had one made today (replaced
     now, or deleted); else the day's first, made at night or on request."""
     start, end = user_day_range_utc(timezone_offset)
-    if DailyLessonGeneration.made_in_language(user, language, start, end):
-        return DailyLessonGeneration.REGENERATION
-    return DailyLessonGeneration.NIGHTLY if nightly else DailyLessonGeneration.REQUESTED
+    if DailyLessonGenerationLog.made_in_language(user, language, start, end):
+        return DailyLessonGenerationLog.REGENERATION
+    return DailyLessonGenerationLog.NIGHTLY if nightly else DailyLessonGenerationLog.REQUESTED
 
 
 def log_generation(user, lesson, kind):
     """Log a lesson made, in the transaction that saves it (lesson flushed)."""
-    db.session.add(DailyLessonGeneration(user, lesson.language, lesson, kind))
+    db.session.add(DailyLessonGenerationLog(user, lesson.language, lesson, kind))
 
 
 def can_regenerate(lesson, user, language, timezone_offset=0):

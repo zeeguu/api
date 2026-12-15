@@ -18,7 +18,7 @@ from zeeguu.core.audio_lessons import (
 from zeeguu.core.audio_lessons.daily_lesson_generator import DailyLessonGenerator
 from zeeguu.core.model.daily_audio_lesson import DailyAudioLesson
 from zeeguu.core.model.daily_audio_subscription import DailyAudioSubscription
-from zeeguu.core.model.daily_lesson_generation import DailyLessonGeneration
+from zeeguu.core.model.daily_lesson_generation_log import DailyLessonGenerationLog
 from zeeguu.core.model.language import Language
 from zeeguu.core.model.db import db
 from zeeguu.core.model.user_preference import UserPreference
@@ -44,7 +44,7 @@ class LessonRegenerationTest(ModelTestMixIn):
         self._folder.cleanup()
         super().tearDown()
 
-    def _lesson(self, subject, created_at=None, kind=DailyLessonGeneration.REQUESTED):
+    def _lesson(self, subject, created_at=None, kind=DailyLessonGenerationLog.REQUESTED):
         """A lesson made, and its row in the log of lessons made."""
         lesson = DailyAudioLesson(
             user=self.user, created_by="test", duration_seconds=600,
@@ -60,7 +60,7 @@ class LessonRegenerationTest(ModelTestMixIn):
         return lesson
 
     def _log(self, kind, language=None, created_at=None, lesson=None):
-        row = DailyLessonGeneration(self.user, language or self.language, lesson or self.lesson, kind)
+        row = DailyLessonGenerationLog(self.user, language or self.language, lesson or self.lesson, kind)
         row.created_at = created_at or datetime.utcnow()
         session.add(row)
         session.commit()
@@ -139,7 +139,7 @@ class LessonRegenerationTest(ModelTestMixIn):
     def test_changed_lesson_can_be_regenerated_once(self):
         self._choose("football")
         assert self._today()["can_regenerate"] is True
-        self._lesson("football", kind=DailyLessonGeneration.REGENERATION)
+        self._lesson("football", kind=DailyLessonGenerationLog.REGENERATION)
         self._choose("sleep")
         assert self._today()["can_regenerate"] is False
 
@@ -152,41 +152,41 @@ class LessonRegenerationTest(ModelTestMixIn):
         result = self._prepare("football")
         assert "lesson_id" not in result
         assert result["made_with"]["subject"] == "football"
-        assert result["generation_kind"] == DailyLessonGeneration.REGENERATION
+        assert result["generation_kind"] == DailyLessonGenerationLog.REGENERATION
 
     def test_the_days_first_lesson_is_no_regeneration(self):
         self._delete(self.lesson)
-        DailyLessonGeneration.query.delete()
+        DailyLessonGenerationLog.query.delete()
         session.commit()
-        assert self._prepare("cooking")["generation_kind"] == DailyLessonGeneration.REQUESTED
+        assert self._prepare("cooking")["generation_kind"] == DailyLessonGenerationLog.REQUESTED
 
     def test_with_the_regeneration_used_the_lesson_there_is_comes_back(self):
-        second = self._lesson("football", kind=DailyLessonGeneration.REGENERATION)
+        second = self._lesson("football", kind=DailyLessonGenerationLog.REGENERATION)
         assert self._prepare("sleep")["lesson_id"] == second.id
 
     def test_a_lesson_asked_for_after_deleting_todays_is_a_regeneration(self):
         self._delete(self.lesson)
         result = self._prepare("cooking")
         assert "lesson_id" not in result
-        assert result["generation_kind"] == DailyLessonGeneration.REGENERATION
+        assert result["generation_kind"] == DailyLessonGenerationLog.REGENERATION
 
     def test_deleting_lessons_does_not_reset_the_limit(self):
-        second = self._lesson("football", kind=DailyLessonGeneration.REGENERATION)
+        second = self._lesson("football", kind=DailyLessonGenerationLog.REGENERATION)
         self._delete(self.lesson)
         self._delete(second)
         assert self._prepare("sleep")["status_code"] == 429
 
     def test_the_limit_is_per_learner_not_per_language(self):
-        self._log(DailyLessonGeneration.REGENERATION, language=self._other_language())
+        self._log(DailyLessonGenerationLog.REGENERATION, language=self._other_language())
         assert self._prepare("football")["lesson_id"] == self.lesson.id
 
     def test_the_days_first_lesson_in_another_language_does_not_count(self):
-        self._log(DailyLessonGeneration.REQUESTED, language=self._other_language())
+        self._log(DailyLessonGenerationLog.REQUESTED, language=self._other_language())
         self._choose("football")
         assert self._today()["can_regenerate"] is True
 
     def test_yesterdays_regenerations_do_not_count(self):
-        self._log(DailyLessonGeneration.REGENERATION, created_at=datetime.utcnow() - timedelta(days=1))
+        self._log(DailyLessonGenerationLog.REGENERATION, created_at=datetime.utcnow() - timedelta(days=1))
         assert lesson_settings.regeneration_left(self.user)
 
     # --- history ------------------------------------------------------------
@@ -195,17 +195,17 @@ class LessonRegenerationTest(ModelTestMixIn):
         old_id = self.lesson.id
         self._prepare("football")
         assert DailyAudioLesson.query.get(old_id) is None
-        assert DailyLessonGeneration.query.filter_by(user_id=self.user.id).count() == 1
+        assert DailyLessonGenerationLog.query.filter_by(user_id=self.user.id).count() == 1
         assert (
             lesson_settings.generation_kind(self.user, self.language)
-            == DailyLessonGeneration.REGENERATION
+            == DailyLessonGenerationLog.REGENERATION
         )
 
     def test_a_started_lesson_regenerated_stays_in_history(self):
         self.lesson.pause_at(60)
         session.commit()
         self._prepare("football")
-        new = self._lesson("football", kind=DailyLessonGeneration.REGENERATION)
+        new = self._lesson("football", kind=DailyLessonGenerationLog.REGENERATION)
         assert DailyAudioLesson.query.get(self.lesson.id) is not None
         assert self._today()["lesson_id"] == new.id
         assert self._history() == [self.lesson.id]

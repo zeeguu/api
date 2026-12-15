@@ -7,7 +7,7 @@ from zeeguu.core.model.language import Language
 from zeeguu.core.model.user import User
 
 
-class DailyLessonGeneration(db.Model):
+class DailyLessonGenerationLog(db.Model):
     """
     A daily audio lesson made for a learner: one row per lesson saved, written
     in the transaction that saves it, so a generation that fails leaves none.
@@ -25,9 +25,9 @@ class DailyLessonGeneration(db.Model):
             after the day's lesson was deleted
     """
 
-    __tablename__ = "daily_lesson_generation"
+    __tablename__ = "daily_lesson_generation_log"
     __table_args__ = (
-        Index("ix_daily_lesson_generation_user_created", "user_id", "created_at"),
+        Index("ix_daily_lesson_generation_log_user_created", "user_id", "created_at"),
         {"mysql_collate": "utf8mb4_unicode_ci"},
     )
 

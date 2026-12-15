@@ -55,7 +55,7 @@ from zeeguu.core.model import (
 from zeeguu.core.model.audio_lesson_dialogue import AudioLessonDialogue
 from zeeguu.core.model.audio_lesson_feedback import AudioLessonFeedback
 from zeeguu.core.model.audio_lesson_refusal import AudioLessonRefusal
-from zeeguu.core.model.daily_lesson_generation import DailyLessonGeneration
+from zeeguu.core.model.daily_lesson_generation_log import DailyLessonGenerationLog
 from zeeguu.core.model.db import db as flask_db  # the module `db` above has no engine
 from zeeguu.core.model.user_language import UserLanguage
 from zeeguu.core.model.user_preference import UserPreference
@@ -181,7 +181,7 @@ class DailyLessonGenerator:
         generation_kind = lesson_settings.generation_kind(
             user, language, timezone_offset, nightly=nightly
         )
-        if generation_kind == DailyLessonGeneration.REGENERATION and not lesson_settings.regeneration_left(
+        if generation_kind == DailyLessonGenerationLog.REGENERATION and not lesson_settings.regeneration_left(
             user, timezone_offset
         ):
             # Today's lesson was made and deleted (More > Delete), and the
@@ -656,7 +656,7 @@ class DailyLessonGenerator:
         voice_variety: str,
         words_wanted: int = None,
         made_with: dict = None,
-        generation_kind: str = DailyLessonGeneration.REQUESTED,
+        generation_kind: str = DailyLessonGenerationLog.REQUESTED,
     ) -> dict:
         """
         Generate a daily audio lesson for the given user with specific words.
@@ -681,7 +681,7 @@ class DailyLessonGenerator:
             made_with: The learner's settings the lesson is made with
                 (lesson_settings.settings_for); worked out here when not given
             generation_kind: What the log of lessons made records this one as
-                (DailyLessonGeneration.kind, from prepare_lesson_generation)
+                (DailyLessonGenerationLog.kind, from prepare_lesson_generation)
 
         Returns:
             Dictionary with lesson details or error information

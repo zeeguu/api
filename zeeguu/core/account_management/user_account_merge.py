@@ -51,7 +51,7 @@ POLICIES = {
     ("audio_lesson_generation_progress", "user_id"): MOVE,
     ("daily_audio_lesson", "user_id"): MOVE,
     ("daily_audio_subscription", "user_id"): MOVE,
-    ("daily_lesson_generation", "user_id"): MOVE,
+    ("daily_lesson_generation_log", "user_id"): MOVE,
     ("evergreen_impression", "user_id"): MOVE,
     ("example_sentence", "user_id"): MOVE,
     ("hidden_audio_lesson_subject", "user_id"): MOVE,
