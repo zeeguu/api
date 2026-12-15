@@ -179,11 +179,7 @@ class DailyLessonGenerator:
             )
 
         generation_kind = lesson_settings.generation_kind(
-            user,
-            language,
-            timezone_offset,
-            replacing=replaces_lesson_id is not None,
-            nightly=nightly,
+            user, language, timezone_offset, nightly=nightly
         )
         if generation_kind == DailyLessonGeneration.REGENERATION and not lesson_settings.regeneration_left(
             user, timezone_offset
