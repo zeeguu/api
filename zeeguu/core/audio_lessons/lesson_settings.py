@@ -84,18 +84,12 @@ def regeneration_left(user, timezone_offset=0):
     return DailyLessonGeneration.regenerations(user, start, end) < MAX_REGENERATIONS_PER_DAY
 
 
-def generation_kind(
-    user, language, timezone_offset=0, *, replacing=False, nightly=False, first_lost=False
-):
+def generation_kind(user, language, timezone_offset=0, *, replacing=False, nightly=False):
     """What making a lesson now would be (DailyLessonGeneration.kind): a
     regeneration when it replaces today's lesson or the language already had
-    one made today; else the day's first, made at night or on request.
-    first_lost: the day's first lesson was lost (its audio missing) and is
-    made again, which is not the learner's doing, so no regeneration."""
+    one made today; else the day's first, made at night or on request."""
     start, end = user_day_range_utc(timezone_offset)
-    if replacing:
-        return DailyLessonGeneration.REGENERATION
-    if not first_lost and DailyLessonGeneration.made_in_language(user, language, start, end):
+    if replacing or DailyLessonGeneration.made_in_language(user, language, start, end):
         return DailyLessonGeneration.REGENERATION
     return DailyLessonGeneration.NIGHTLY if nightly else DailyLessonGeneration.REQUESTED
 

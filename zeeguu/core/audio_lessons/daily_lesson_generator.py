@@ -153,7 +153,6 @@ class DailyLessonGenerator:
             user, language, lesson_type, raw_suggestion or canonical_suggestion
         )
         replaces_lesson_id = None
-        stale_deleted = False
         log(
             f"[prepare_lesson_generation] Starting for user {user.id} ({user.name}), timezone_offset={timezone_offset}"
         )
@@ -178,7 +177,6 @@ class DailyLessonGenerator:
             lesson_lifecycle.delete_todays_lesson_for_user(
                 user, timezone_offset, data_folder=ZEEGUU_DATA_FOLDER
             )
-            stale_deleted = True
 
         generation_kind = lesson_settings.generation_kind(
             user,
@@ -186,13 +184,9 @@ class DailyLessonGenerator:
             timezone_offset,
             replacing=replaces_lesson_id is not None,
             nightly=nightly,
-            # Our fault, not the learner's: making it again is no regeneration
-            first_lost=stale_deleted,
         )
-        if (
-            replaces_lesson_id is None
-            and generation_kind == DailyLessonGeneration.REGENERATION
-            and not lesson_settings.regeneration_left(user, timezone_offset)
+        if generation_kind == DailyLessonGeneration.REGENERATION and not lesson_settings.regeneration_left(
+            user, timezone_offset
         ):
             # Today's lesson was made and deleted (More > Delete), and the
             # day's regeneration is used
