@@ -502,7 +502,9 @@ def _meaning_script(prompt, origin_word, origin_language, translation_language, 
             # meanings written twice with v7 it wrote 34/40 lessons, Sonnet 5.5
             # 35/40 (zeeguu-experiments audio-lessons/2026-11-28-word-lesson-markers).
             # Earlier prompts keep Anthropic first, which is what they were run with.
-            deepseek_first=marked_prompt,
+            # The rewrite of a script without its markers goes to Anthropic
+            # (_deepseek_first).
+            deepseek_first=_deepseek_first(marked_prompt, attempt),
             l2_tags=l2_tags,
             teacher_l2=not l2_tags,
         )
@@ -512,7 +514,7 @@ def _meaning_script(prompt, origin_word, origin_language, translation_language, 
             marked, expanded = expanded_shared(script, MIN_MARKED_MEANING_ANSWERS)
             return expanded, model_name, marked
         except MarkupError as e:
-            log(f"[lesson markup] meaning lesson '{origin_word}' attempt {attempt}/{MARKUP_ATTEMPTS}: {e}")
+            _log_markup_error(f"meaning lesson '{origin_word}'", attempt, e, model_name, script)
             if attempt == MARKUP_ATTEMPTS:
                 raise
             attempt_prompt = prompt + _markup_note(e)
@@ -722,6 +724,28 @@ def read_as_written(marked):
     return as_written(expand_lines(marked, shared_lesson_values()))
 
 
+def _deepseek_first(deepseek_first, attempt):
+    """
+    Whether a markup attempt asks DeepSeek first: as its caller says on the
+    first attempt, never on the rewrite. A rewrite comes after a script
+    without its markers, and DeepSeek asked again tends to leave them out
+    again: on 2026-12-09 it wrote a learner's "German politics" lesson
+    twice with no [answer] at all, and they got no lesson. Anthropic is
+    only the fallback when DeepSeek fails to answer, not when its script
+    is refused, so the rewrite has to ask for it.
+    """
+    return deepseek_first and attempt == 1
+
+
+def _log_markup_error(context, attempt, error, model_name, script):
+    """The refusal, with the model that wrote the script and the script
+    itself: without them, a lesson that failed could not be explained."""
+    log(
+        f"[lesson markup] {context} attempt {attempt}/{MARKUP_ATTEMPTS} by {model_name}: {error}\n"
+        f"[lesson markup] the refused script:\n{script}"
+    )
+
+
 def _markup_note(error) -> str:
     return (
         f"\n\nYour previous attempt broke these rules: {error}. Write it again, "
@@ -773,8 +797,9 @@ def _write_dialogue_lesson(prompt, a0, *, origin_language, translation_language,
             # A/B judges split evenly and found as many errors in each
             # (zeeguu-experiments audio-lessons/2026-11-18-deepseek-dialogues).
             # A0 lessons were not part of that comparison; meaning lessons had
-            # their own (_meaning_script).
-            deepseek_first=not short_lines,
+            # their own (_meaning_script). The rewrite of a script without its
+            # markers goes to Anthropic (_deepseek_first).
+            deepseek_first=_deepseek_first(not short_lines, attempt),
         )
 
         # Parse title from first line
@@ -797,7 +822,7 @@ def _write_dialogue_lesson(prompt, a0, *, origin_language, translation_language,
                 expanded_lines = expand_lines(script, values, a0["dialogue"], a0["learner"], known)
                 expanded = "\n".join(str(line) for line in expanded_lines).strip() + "\n"
         except MarkupError as e:
-            log(f"[lesson markup] '{suggestion}' attempt {attempt}/{MARKUP_ATTEMPTS}: {e}")
+            _log_markup_error(f"'{suggestion}'", attempt, e, model_name, raw)
             if attempt == MARKUP_ATTEMPTS:
                 raise
             attempt_prompt = prompt + _markup_note(e)
