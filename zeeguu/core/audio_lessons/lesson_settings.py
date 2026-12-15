@@ -107,7 +107,7 @@ def can_regenerate(lesson, user, language, timezone_offset=0):
     )
 
 
-def make_way_for(user, lesson, data_folder=None):
+def delete_if_unheard(user, lesson, data_folder=None):
     """Today's lesson, when a regeneration is about to be made in its place:
     deleted if the learner had not heard any of it (they gave it up unheard),
     left as it is if they had (it goes to history, to finish). Its row in the
@@ -120,4 +120,4 @@ def make_way_for(user, lesson, data_folder=None):
     result = delete_lesson_for_user(user, lesson.id, data_folder=data_folder)
     if result.get("error"):
         # Then the learner has both of today's lessons: today's is the newest
-        log(f"[make_way_for] Could not delete replaced lesson {lesson.id}: {result['error']}")
+        log(f"[delete_if_unheard] Could not delete replaced lesson {lesson.id}: {result['error']}")

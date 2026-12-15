@@ -258,7 +258,7 @@ class DailyLessonGenerator:
 
         # Last, once nothing above can refuse the regeneration
         if replaced is not None:
-            lesson_settings.make_way_for(user, replaced, data_folder=ZEEGUU_DATA_FOLDER)
+            lesson_settings.delete_if_unheard(user, replaced, data_folder=ZEEGUU_DATA_FOLDER)
 
         # Return preparation data for background generation
         return {
