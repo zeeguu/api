@@ -54,7 +54,7 @@ def settings_for(user, language, lesson_type, suggestion):
     }
 
 
-def wanted_settings(user, language, lesson):
+def settings_now(user, language, lesson):
     """The settings a lesson for this learner would be made with now: the
     daily lesson's type and subject when they have them set up, else this
     lesson's own (a lesson made with Generate now, without daily lessons)."""
@@ -78,10 +78,10 @@ def settings_changed(lesson, wanted):
     return {k: wanted[k] for k in made} != made
 
 
-def regeneration_left(user, timezone_offset=0):
+def has_regeneration_left(user, timezone_offset=0):
     """May the learner have one more lesson made today, in any language?"""
     start, end = user_day_range_utc(timezone_offset)
-    return DailyLessonGenerationLog.regenerations(user, start, end) < MAX_REGENERATIONS_PER_DAY
+    return DailyLessonGenerationLog.regeneration_count(user, start, end) < MAX_REGENERATIONS_PER_DAY
 
 
 def generation_kind(user, language, timezone_offset=0, *, nightly=False):
@@ -102,7 +102,7 @@ def log_generation(user, lesson, kind):
 def can_regenerate(lesson, user, language, timezone_offset=0):
     """Would asking for today's lesson again make a new one? Only when the
     settings changed since it was made and the day's regeneration is left."""
-    return settings_changed(lesson, wanted_settings(user, language, lesson)) and regeneration_left(
+    return settings_changed(lesson, settings_now(user, language, lesson)) and has_regeneration_left(
         user, timezone_offset
     )
 

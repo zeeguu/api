@@ -1,7 +1,7 @@
 """Regenerating today's daily lesson after its settings change: one
 regeneration a day per learner, counted in the log of lessons made; an
 unheard lesson replaced is deleted, a started one kept in history
-(lesson_settings)."""
+(lesson_regeneration)."""
 
 import os
 import tempfile
@@ -13,7 +13,7 @@ from zeeguu.core.audio_lessons import (
     daily_lesson_generator,
     lesson_lifecycle,
     lesson_queries,
-    lesson_settings,
+    lesson_regeneration,
 )
 from zeeguu.core.audio_lessons.daily_lesson_generator import DailyLessonGenerator
 from zeeguu.core.model.daily_audio_lesson import DailyAudioLesson
@@ -51,7 +51,7 @@ class LessonRegenerationTest(ModelTestMixIn):
             language=self.language, lesson_type="topic",
         )
         lesson.raw_suggestion = subject
-        lesson.made_with = lesson_settings.settings_for(self.user, self.language, "topic", subject)
+        lesson.made_with = lesson_regeneration.settings_for(self.user, self.language, "topic", subject)
         lesson.created_at = created_at or datetime.utcnow()
         session.add(lesson)
         session.flush()
@@ -104,32 +104,32 @@ class LessonRegenerationTest(ModelTestMixIn):
     # --- settings changed ---------------------------------------------------
 
     def test_the_same_settings_are_no_change(self):
-        assert not lesson_settings.settings_changed(
-            self.lesson, lesson_settings.wanted_settings(self.user, self.language, self.lesson)
+        assert not lesson_regeneration.settings_changed(
+            self.lesson, lesson_regeneration.settings_now(self.user, self.language, self.lesson)
         )
 
     def test_another_subject_is_a_change(self):
         self._choose("football")
-        assert lesson_settings.settings_changed(
-            self.lesson, lesson_settings.wanted_settings(self.user, self.language, self.lesson)
+        assert lesson_regeneration.settings_changed(
+            self.lesson, lesson_regeneration.settings_now(self.user, self.language, self.lesson)
         )
 
     def test_another_pace_is_a_change(self):
         UserPreference.set_audio_lesson_answer_time(session, self.user, 2)
         session.commit()
-        assert lesson_settings.settings_changed(
-            self.lesson, lesson_settings.wanted_settings(self.user, self.language, self.lesson)
+        assert lesson_regeneration.settings_changed(
+            self.lesson, lesson_regeneration.settings_now(self.user, self.language, self.lesson)
         )
 
     def test_a_lesson_from_before_settings_were_kept_compares_type_and_subject(self):
         self.lesson.made_with = None
         UserPreference.set_audio_lesson_answer_time(session, self.user, 2)
         session.commit()
-        wanted = lesson_settings.wanted_settings(self.user, self.language, self.lesson)
-        assert not lesson_settings.settings_changed(self.lesson, wanted)
+        wanted = lesson_regeneration.settings_now(self.user, self.language, self.lesson)
+        assert not lesson_regeneration.settings_changed(self.lesson, wanted)
         self._choose("football")
-        wanted = lesson_settings.wanted_settings(self.user, self.language, self.lesson)
-        assert lesson_settings.settings_changed(self.lesson, wanted)
+        wanted = lesson_regeneration.settings_now(self.user, self.language, self.lesson)
+        assert lesson_regeneration.settings_changed(self.lesson, wanted)
 
     # --- can_regenerate on today's lesson -----------------------------------
 
@@ -187,7 +187,7 @@ class LessonRegenerationTest(ModelTestMixIn):
 
     def test_yesterdays_regenerations_do_not_count(self):
         self._log(DailyLessonGenerationLog.REGENERATION, created_at=datetime.utcnow() - timedelta(days=1))
-        assert lesson_settings.regeneration_left(self.user)
+        assert lesson_regeneration.has_regeneration_left(self.user)
 
     # --- history ------------------------------------------------------------
 
@@ -197,7 +197,7 @@ class LessonRegenerationTest(ModelTestMixIn):
         assert DailyAudioLesson.query.get(old_id) is None
         assert DailyLessonGenerationLog.query.filter_by(user_id=self.user.id).count() == 1
         assert (
-            lesson_settings.generation_kind(self.user, self.language)
+            lesson_regeneration.generation_kind(self.user, self.language)
             == DailyLessonGenerationLog.REGENERATION
         )
 

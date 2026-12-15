@@ -133,11 +133,11 @@ class DailyLessonGenerator:
             canonical_suggestion: Canonicalized topic/situation (max 100 chars)
             lesson_type: Optional type ("topic" or "situation")
             raw_suggestion: The subject as the learner typed or chose it, which
-                the lesson's settings are compared on (lesson_settings)
+                the lesson's settings are compared on (lesson_regeneration)
             nightly: Asked for by the nightly job, not by the learner (only
                 what the log calls the day's first lesson)
 
-        What it does with today's lesson (lesson_settings): none yet, it
+        What it does with today's lesson (lesson_regeneration): none yet, it
         prepares one; one made with the settings asked for, it returns it;
         one made with other settings, it prepares a new one in its place
         while the day's regeneration is left, else returns the one there is.
@@ -146,10 +146,10 @@ class DailyLessonGenerator:
         Returns:
             Dictionary with either error info, existing lesson, or preparation data
         """
-        from zeeguu.core.audio_lessons import lesson_settings
+        from zeeguu.core.audio_lessons import lesson_regeneration
 
         language = user.learned_language
-        wanted = lesson_settings.settings_for(
+        wanted = lesson_regeneration.settings_for(
             user, language, lesson_type, raw_suggestion or canonical_suggestion
         )
         replaced = None  # today's lesson, when this is a regeneration
@@ -163,9 +163,9 @@ class DailyLessonGenerator:
         )
         if existing_lesson.get("lesson_id"):
             lesson = DailyAudioLesson.query.get(existing_lesson["lesson_id"])
-            if not lesson_settings.settings_changed(lesson, wanted):
+            if not lesson_regeneration.settings_changed(lesson, wanted):
                 return existing_lesson
-            if not lesson_settings.regeneration_left(user, timezone_offset):
+            if not lesson_regeneration.has_regeneration_left(user, timezone_offset):
                 return existing_lesson
             replaced = lesson
             log(f"[prepare_lesson_generation] Settings changed: regenerating lesson {lesson.id}")
@@ -178,11 +178,12 @@ class DailyLessonGenerator:
                 user, timezone_offset, data_folder=ZEEGUU_DATA_FOLDER
             )
 
-        generation_kind = lesson_settings.generation_kind(
+        generation_kind = lesson_regeneration.generation_kind(
             user, language, timezone_offset, nightly=nightly
         )
-        if generation_kind == DailyLessonGenerationLog.REGENERATION and not lesson_settings.regeneration_left(
-            user, timezone_offset
+        if (
+            generation_kind == DailyLessonGenerationLog.REGENERATION
+            and not lesson_regeneration.has_regeneration_left(user, timezone_offset)
         ):
             # Today's lesson was made and deleted (More > Delete), and the
             # day's regeneration is used
@@ -258,7 +259,7 @@ class DailyLessonGenerator:
 
         # Last, once nothing above can refuse the regeneration
         if replaced is not None:
-            lesson_settings.delete_if_unheard(user, replaced, data_folder=ZEEGUU_DATA_FOLDER)
+            lesson_regeneration.delete_if_unheard(user, replaced, data_folder=ZEEGUU_DATA_FOLDER)
 
         # Return preparation data for background generation
         return {
@@ -679,14 +680,14 @@ class DailyLessonGenerator:
             canonical_suggestion: Optional short topic hint for the LLM
             lesson_type: Optional type ("topic" or "situation")
             made_with: The learner's settings the lesson is made with
-                (lesson_settings.settings_for); worked out here when not given
+                (lesson_regeneration.settings_for); worked out here when not given
             generation_kind: What the log of lessons made records this one as
                 (DailyLessonGenerationLog.kind, from prepare_lesson_generation)
 
         Returns:
             Dictionary with lesson details or error information
         """
-        from zeeguu.core.audio_lessons import lesson_settings
+        from zeeguu.core.audio_lessons import lesson_regeneration
         start_time = time.time()
         # Words whose pair the check found wrong: fixed after this lesson's
         # transaction has ended, whichever way it ends (fix_refused_pair)
@@ -706,7 +707,7 @@ class DailyLessonGenerator:
                 canonical_suggestion=canonical_suggestion,
                 lesson_type=lesson_type,
             )
-            daily_lesson.made_with = made_with or lesson_settings.settings_for(
+            daily_lesson.made_with = made_with or lesson_regeneration.settings_for(
                 user, user.learned_language, lesson_type, raw_suggestion or canonical_suggestion
             )
             db.session.add(daily_lesson)
@@ -866,7 +867,7 @@ class DailyLessonGenerator:
 
             # In the lesson's transaction: a failed generation is not logged
             db.session.flush()
-            lesson_settings.log_generation(user, daily_lesson, generation_kind)
+            lesson_regeneration.log_generation(user, daily_lesson, generation_kind)
 
             # Mark progress as done
             if progress:

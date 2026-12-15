@@ -90,7 +90,7 @@ class LessonSupersededBySettingsTest(ModelTestMixIn):
 
     def test_todays_lesson_stays_once_superseded_and_can_be_made_again(self):
         # Today's lesson is not hidden after a change: the app says the change
-        # applies from tomorrow and offers to make it again (lesson_settings)
+        # applies from tomorrow and offers to make it again (lesson_regeneration)
         self._choose("topic", "football")
         with _audio_files_for(self.lesson):
             result = lesson_queries.get_todays_lesson_for_user(

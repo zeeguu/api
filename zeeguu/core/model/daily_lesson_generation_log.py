@@ -13,7 +13,7 @@ class DailyLessonGenerationLog(db.Model):
     in the transaction that saves it, so a generation that fails leaves none.
 
     The daily limit on making lessons again is counted here
-    (lesson_settings), not on the lessons themselves: deleting a lesson
+    (lesson_regeneration), not on the lessons themselves: deleting a lesson
     deletes no row here, so it cannot reset the limit. The rows also say how
     often learners ask for lessons and regenerate them.
 
@@ -67,6 +67,6 @@ class DailyLessonGenerationLog(db.Model):
         )
 
     @classmethod
-    def regenerations(cls, user, start, end):
+    def regeneration_count(cls, user, start, end):
         """The learner's regenerations between start and end, in any language."""
         return cls._between(user, start, end).filter(cls.kind == cls.REGENERATION).count()

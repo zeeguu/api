@@ -158,7 +158,7 @@ def generate_daily_lesson():
 
     # Today's lesson made with these settings comes back as it is; one made
     # with other settings is made again while the day's regeneration is left
-    # (lesson_settings): so asking again with the same settings costs nothing.
+    # (lesson_regeneration): so asking again with the same settings costs nothing.
     result = generator.prepare_lesson_generation(
         user, timezone_offset, canonical_suggestion, lesson_type, raw_suggestion=suggestion
     )

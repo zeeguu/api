@@ -278,7 +278,7 @@ def superseded_by_settings(lesson, user, language):
     the next day (Danish challenge, Nov 2026).
 
     Only for a waiting lesson from an earlier day: today's lesson stays after a
-    change, and the learner may have it made again (lesson_settings).
+    change, and the learner may have it made again (lesson_regeneration).
 
     Only a lesson not started: at A0 the next situation is picked after a
     lesson, which changes the subscription for the next lesson, and the lesson
@@ -342,11 +342,11 @@ def get_todays_lesson_for_user(
             ),
         }
 
-    from zeeguu.core.audio_lessons import lesson_settings
+    from zeeguu.core.audio_lessons import lesson_regeneration
 
     response = format_lesson_response(lesson, data_folder)
     if response.get("lesson_id"):
-        response["can_regenerate"] = lesson_settings.can_regenerate(
+        response["can_regenerate"] = lesson_regeneration.can_regenerate(
             lesson, user, language, timezone_offset
         )
         response.update(
@@ -368,7 +368,7 @@ def get_past_daily_lessons_for_user(
     try:
         # Every lesson but today's: those of earlier days, and one of today's
         # that a regeneration replaced after the learner had started it (kept,
-        # so they can finish it; one not started is deleted, lesson_settings).
+        # so they can finish it; one not started is deleted, lesson_regeneration).
         language = user.learned_language
         query = DailyAudioLesson.query.filter_by(user_id=user.id, language_id=language.id)
         today = todays_lesson(user, language, timezone_offset)

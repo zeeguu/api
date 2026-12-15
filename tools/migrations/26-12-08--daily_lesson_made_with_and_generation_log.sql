@@ -2,7 +2,7 @@
 -- would make a different lesson.
 ALTER TABLE daily_audio_lesson
     ADD COLUMN made_with JSON NULL
-        COMMENT 'Learner settings the lesson was made with (lesson_settings.settings_for)';
+        COMMENT 'Learner settings the lesson was made with (lesson_regeneration.settings_for)';
 
 -- One row per daily lesson made: what the daily regeneration limit counts
 -- (deleting a lesson keeps its row, so it cannot reset the limit).

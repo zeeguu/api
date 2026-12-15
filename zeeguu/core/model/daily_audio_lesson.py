@@ -79,7 +79,7 @@ class DailyAudioLesson(db.Model):
     # NULL until the owner first generates a share link.
     share_uuid = Column(db.String(36), unique=True, nullable=True)
 
-    # The learner's settings this lesson was made with (lesson_settings.
+    # The learner's settings this lesson was made with (lesson_regeneration.
     # settings_for): type, subject, pace, vocabulary choices. Compared with the
     # settings now to tell whether a regeneration would make a different
     # lesson. NULL for lessons made before it was kept: then only the type and
