@@ -105,7 +105,6 @@ def _generate_lesson_in_background(user_id, preparation):
             lesson_type=preparation.get("lesson_type"),
             is_general=preparation.get("is_general", False),
             made_with=preparation.get("made_with"),
-            replaces_lesson_id=preparation.get("replaces_lesson_id"),
             generation_kind=preparation["generation_kind"],
         )
     except Exception as e:

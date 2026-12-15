@@ -151,7 +151,6 @@ class LessonRegenerationTest(ModelTestMixIn):
     def test_asking_with_other_settings_prepares_a_replacement(self):
         result = self._prepare("football")
         assert "lesson_id" not in result
-        assert result["replaces_lesson_id"] == self.lesson.id
         assert result["made_with"]["subject"] == "football"
         assert result["generation_kind"] == DailyLessonGeneration.REGENERATION
 
@@ -192,31 +191,31 @@ class LessonRegenerationTest(ModelTestMixIn):
 
     # --- history ------------------------------------------------------------
 
-    def test_an_unheard_lesson_replaced_is_deleted_and_still_counts(self):
+    def test_an_unheard_lesson_is_deleted_when_regenerated_and_still_counts(self):
         old_id = self.lesson.id
-        new = self._lesson("football", kind=DailyLessonGeneration.REGENERATION)
-        with self._with_audio():
-            lesson_settings.delete_if_unheard(self.user, old_id)
+        self._prepare("football")
         assert DailyAudioLesson.query.get(old_id) is None
-        assert self._today()["lesson_id"] == new.id
-        assert old_id not in self._history()
-        assert DailyLessonGeneration.query.filter_by(user_id=self.user.id).count() == 2
+        assert DailyLessonGeneration.query.filter_by(user_id=self.user.id).count() == 1
+        assert (
+            lesson_settings.generation_kind(self.user, self.language)
+            == DailyLessonGeneration.REGENERATION
+        )
 
-    def test_a_started_lesson_replaced_stays_in_history(self):
+    def test_a_started_lesson_regenerated_stays_in_history(self):
         self.lesson.pause_at(60)
         session.commit()
+        self._prepare("football")
         new = self._lesson("football", kind=DailyLessonGeneration.REGENERATION)
-        with self._with_audio():
-            lesson_settings.delete_if_unheard(self.user, self.lesson.id)
         assert DailyAudioLesson.query.get(self.lesson.id) is not None
         assert self._today()["lesson_id"] == new.id
         assert self._history() == [self.lesson.id]
 
+    def test_a_refused_regeneration_keeps_the_lesson(self):
+        with patch.object(
+            daily_lesson_generator.AudioLessonGenerationProgress, "find_active_for_user", return_value=object()
+        ):
+            assert self._prepare("football")["status_code"] == 409
+        assert DailyAudioLesson.query.get(self.lesson.id) is not None
+
     def test_todays_lesson_is_not_in_history(self):
         assert self._history() == []
-
-    def test_another_learners_lesson_is_not_deleted(self):
-        other = UserRule().user
-        with self._with_audio():
-            lesson_settings.delete_if_unheard(other, self.lesson.id)
-        assert DailyAudioLesson.query.get(self.lesson.id) is not None

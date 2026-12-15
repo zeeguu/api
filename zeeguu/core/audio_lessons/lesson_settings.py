@@ -107,19 +107,17 @@ def can_regenerate(lesson, user, language, timezone_offset=0):
     )
 
 
-def delete_if_unheard(user, lesson_id):
-    """Today's lesson, once a regeneration is saved in its place: deleted if
-    the learner had not heard any of it (they never saw it), left as it is if
-    they had (it stays in history, to finish). Its row in the log stays, so it
-    still counts. Called after the new lesson is committed, so it happens only
-    if that is saved, and looks at the lesson as it is then, not as it was
-    when the regeneration was asked for."""
+def make_way_for(user, lesson, data_folder=None):
+    """Today's lesson, when a regeneration is about to be made in its place:
+    deleted if the learner had not heard any of it (they gave it up unheard),
+    left as it is if they had (it goes to history, to finish). Its row in the
+    log stays, so it still counts. Should the regeneration then fail, it
+    writes no row, so the learner may ask again."""
     from zeeguu.core.audio_lessons.lesson_lifecycle import delete_lesson_for_user
 
-    lesson = DailyAudioLesson.query.filter_by(id=lesson_id, user_id=user.id).first()
-    if lesson is None or lesson.was_started:
+    if lesson.was_started:
         return
-    result = delete_lesson_for_user(user, lesson_id)
+    result = delete_lesson_for_user(user, lesson.id, data_folder=data_folder)
     if result.get("error"):
         # Then the learner has both of today's lessons: today's is the newest
-        log(f"[delete_if_unheard] Could not delete replaced lesson {lesson_id}: {result['error']}")
+        log(f"[make_way_for] Could not delete replaced lesson {lesson.id}: {result['error']}")

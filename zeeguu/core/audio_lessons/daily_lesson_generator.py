@@ -152,7 +152,7 @@ class DailyLessonGenerator:
         wanted = lesson_settings.settings_for(
             user, language, lesson_type, raw_suggestion or canonical_suggestion
         )
-        replaces_lesson_id = None
+        replaced = None  # today's lesson, when this is a regeneration
         log(
             f"[prepare_lesson_generation] Starting for user {user.id} ({user.name}), timezone_offset={timezone_offset}"
         )
@@ -167,7 +167,7 @@ class DailyLessonGenerator:
                 return existing_lesson
             if not lesson_settings.regeneration_left(user, timezone_offset):
                 return existing_lesson
-            replaces_lesson_id = lesson.id
+            replaced = lesson
             log(f"[prepare_lesson_generation] Settings changed: regenerating lesson {lesson.id}")
         elif existing_lesson.get("error") and existing_lesson.get("status_code") == 404:
             # Stale lesson record with missing audio file — delete it so we can regenerate
@@ -256,6 +256,10 @@ class DailyLessonGenerator:
         )
         db.session.commit()  # Commit so frontend can see it immediately
 
+        # Last, once nothing above can refuse the regeneration
+        if replaced is not None:
+            lesson_settings.make_way_for(user, replaced, data_folder=ZEEGUU_DATA_FOLDER)
+
         # Return preparation data for background generation
         return {
             "selected_word_ids": [w.id for w in selected_words],
@@ -269,7 +273,6 @@ class DailyLessonGenerator:
             "canonical_suggestion": canonical_suggestion,
             "lesson_type": lesson_type,
             "made_with": wanted,
-            "replaces_lesson_id": replaces_lesson_id,
             "generation_kind": generation_kind,
         }
 
@@ -653,7 +656,6 @@ class DailyLessonGenerator:
         voice_variety: str,
         words_wanted: int = None,
         made_with: dict = None,
-        replaces_lesson_id: int = None,
         generation_kind: str = DailyLessonGeneration.REQUESTED,
     ) -> dict:
         """
@@ -678,10 +680,6 @@ class DailyLessonGenerator:
             lesson_type: Optional type ("topic" or "situation")
             made_with: The learner's settings the lesson is made with
                 (lesson_settings.settings_for); worked out here when not given
-            replaces_lesson_id: Today's lesson this one is made in place of,
-                after the learner changed its settings: once this one is saved,
-                it is deleted if the learner had not started it, and left as
-                it is if they had (it stays in history)
             generation_kind: What the log of lessons made records this one as
                 (DailyLessonGeneration.kind, from prepare_lesson_generation)
 
@@ -875,9 +873,6 @@ class DailyLessonGenerator:
                 progress.mark_done()
 
             db.session.commit()
-
-            if replaces_lesson_id:
-                lesson_settings.delete_if_unheard(user, replaces_lesson_id)
 
             end_time = time.time()
             generation_time = end_time - start_time
