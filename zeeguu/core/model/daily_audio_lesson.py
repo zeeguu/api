@@ -79,6 +79,13 @@ class DailyAudioLesson(db.Model):
     # NULL until the owner first generates a share link.
     share_uuid = Column(db.String(36), unique=True, nullable=True)
 
+    # The learner's settings this lesson was made with (lesson_regeneration.
+    # settings_for): type, subject, pace, vocabulary choices. Compared with the
+    # settings now to tell whether a regeneration would make a different
+    # lesson. NULL for lessons made before it was kept: then only the type and
+    # subject (the columns above) are compared.
+    made_with = Column(JSON, nullable=True)
+
     # Relationship to segments (individual meaning lessons)
     segments = relationship(
         "DailyAudioLessonSegment",
@@ -228,6 +235,11 @@ class DailyAudioLesson(db.Model):
     def is_completed(self):
         """Check if lesson has been completed (sticky once true)."""
         return self.last_completed_at is not None
+
+    @property
+    def was_started(self):
+        """Has the learner heard any of it?"""
+        return bool(self.max_position_seconds or self.listened_count or self.is_completed)
 
     @property
     def is_paused(self):
