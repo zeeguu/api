@@ -3,27 +3,30 @@ Regenerating today's daily lesson after the learner changes its settings.
 
 A lesson keeps the settings it was made with (DailyAudioLesson.made_with).
 When the learner changes any of them, today's lesson no longer matches, and
-they may have it made again, once a day: at most MAX_LESSONS_PER_DAY lessons
-per learner and language per day, the first one (made by the nightly job or
-on request) and one regeneration. LLM and TTS costs stay predictable that way.
+they may have it made again: at most MAX_REGENERATIONS_PER_DAY times a day,
+per learner, whatever the language. LLM and TTS costs stay predictable that way.
+
+The limit is counted in the log of lessons made (DailyLessonGeneration), one
+row per lesson saved, in the transaction that saves it: a generation that
+fails counts for nothing. A lesson in a language that already had one that
+day is a regeneration, whether it replaces today's lesson or comes after the
+day's lesson was deleted (More > Delete): deleting a lesson keeps its row in
+the log, so it cannot reset the limit. The day's first lesson in each
+language, made at night or on request, does not count.
 
 The limit is checked in DailyLessonGenerator.prepare_lesson_generation, which
 every path that makes a lesson goes through (the generate endpoint, the
-nightly job), so no caller can get around it. It counts the lessons saved
-today, those replaced by a regeneration included (they are kept, hidden, for
-that), so a generation that fails counts for nothing: it saves no lesson.
-
-The one way around it is deleting a lesson (More > Delete), which removes its
-row; that endpoint has its own per-account rate limit.
+nightly job), so no caller can get around it.
 """
-
-from datetime import datetime
 
 from zeeguu.core.audio_lessons.lesson_queries import user_day_range_utc
 from zeeguu.core.model import DailyAudioLesson, DailyAudioSubscription
+from zeeguu.core.model.daily_lesson_generation import DailyLessonGeneration
+from zeeguu.core.model.db import db
 from zeeguu.core.model.user_preference import UserPreference
+from zeeguu.logging import log
 
-MAX_LESSONS_PER_DAY = 2
+MAX_REGENERATIONS_PER_DAY = 1
 
 
 def _subject(suggestion):
@@ -75,37 +78,54 @@ def settings_changed(lesson, wanted):
     return {k: wanted[k] for k in made} != made
 
 
-def lessons_made_today(user, language, timezone_offset=0):
-    """Lessons saved today in this language, replaced ones included."""
+def regeneration_left(user, timezone_offset=0):
+    """May the learner have one more lesson made today, in any language?"""
     start, end = user_day_range_utc(timezone_offset)
-    return (
-        DailyAudioLesson.query.filter_by(user_id=user.id, language_id=language.id)
-        .filter(DailyAudioLesson.created_at >= start)
-        .filter(DailyAudioLesson.created_at <= end)
-        .count()
-    )
+    return DailyLessonGeneration.regenerations(user, start, end) < MAX_REGENERATIONS_PER_DAY
 
 
-def regeneration_left(user, language, timezone_offset=0):
-    return lessons_made_today(user, language, timezone_offset) < MAX_LESSONS_PER_DAY
+def generation_kind(
+    user, language, timezone_offset=0, *, replacing=False, nightly=False, first_lost=False
+):
+    """What making a lesson now would be (DailyLessonGeneration.kind): a
+    regeneration when it replaces today's lesson or the language already had
+    one made today; else the day's first, made at night or on request.
+    first_lost: the day's first lesson was lost (its audio missing) and is
+    made again, which is not the learner's doing, so no regeneration."""
+    start, end = user_day_range_utc(timezone_offset)
+    if replacing:
+        return DailyLessonGeneration.REGENERATION
+    if not first_lost and DailyLessonGeneration.made_in_language(user, language, start, end):
+        return DailyLessonGeneration.REGENERATION
+    return DailyLessonGeneration.NIGHTLY if nightly else DailyLessonGeneration.REQUESTED
+
+
+def log_generation(user, lesson, kind):
+    """Log a lesson made, in the transaction that saves it (lesson flushed)."""
+    db.session.add(DailyLessonGeneration(user, lesson.language, lesson, kind))
 
 
 def can_regenerate(lesson, user, language, timezone_offset=0):
     """Would asking for today's lesson again make a new one? Only when the
     settings changed since it was made and the day's regeneration is left."""
     return settings_changed(lesson, wanted_settings(user, language, lesson)) and regeneration_left(
-        user, language, timezone_offset
+        user, timezone_offset
     )
 
 
-def retire_replaced_lesson(user, lesson_id):
-    """Today's lesson, once a regeneration is saved in its place: hidden from
-    today and from history if the learner had not heard any of it (they never
-    saw it), left as it is if they had (it stays in history, to finish). Kept
-    in the table either way, so it still counts towards the day's limit.
-    Called in the new lesson's transaction, so it happens only if that is
-    saved, and looks at the lesson as it is then, not as it was when the
-    regeneration was asked for."""
-    lesson = DailyAudioLesson.query.get(lesson_id)
-    if lesson is not None and lesson.user_id == user.id and not lesson.was_started:
-        lesson.replaced_at = datetime.utcnow()
+def delete_if_unheard(user, lesson_id):
+    """Today's lesson, once a regeneration is saved in its place: deleted if
+    the learner had not heard any of it (they never saw it), left as it is if
+    they had (it stays in history, to finish). Its row in the log stays, so it
+    still counts. Called after the new lesson is committed, so it happens only
+    if that is saved, and looks at the lesson as it is then, not as it was
+    when the regeneration was asked for."""
+    from zeeguu.core.audio_lessons.lesson_lifecycle import delete_lesson_for_user
+
+    lesson = DailyAudioLesson.query.filter_by(id=lesson_id, user_id=user.id).first()
+    if lesson is None or lesson.was_started:
+        return
+    result = delete_lesson_for_user(user, lesson_id)
+    if result.get("error"):
+        # Then the learner has both of today's lessons: today's is the newest
+        log(f"[delete_if_unheard] Could not delete replaced lesson {lesson_id}: {result['error']}")

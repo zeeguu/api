@@ -86,13 +86,6 @@ class DailyAudioLesson(db.Model):
     # subject (the columns above) are compared.
     made_with = Column(JSON, nullable=True)
 
-    # Set when the learner regenerated today's lesson before hearing any of
-    # it: the lesson stays in the table, so it still counts towards the day's
-    # limit (lesson_settings.lessons_made_today), but is left out of today's
-    # lesson and of history, since the learner never heard it. A lesson they
-    # had started is not marked: it stays in history so they can finish it.
-    replaced_at = Column(TIMESTAMP, nullable=True)
-
     # Relationship to segments (individual meaning lessons)
     segments = relationship(
         "DailyAudioLessonSegment",
@@ -352,7 +345,7 @@ class DailyAudioLesson(db.Model):
     def latest_for_language(cls, user, language_id):
         """Most recent lesson (any completion state) for this user + language."""
         return (
-            cls.query.filter_by(user_id=user.id, language_id=language_id, replaced_at=None)
+            cls.query.filter_by(user_id=user.id, language_id=language_id)
             .order_by(cls.id.desc())
             .first()
         )

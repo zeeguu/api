@@ -55,6 +55,7 @@ from zeeguu.core.model import (
 from zeeguu.core.model.audio_lesson_dialogue import AudioLessonDialogue
 from zeeguu.core.model.audio_lesson_feedback import AudioLessonFeedback
 from zeeguu.core.model.audio_lesson_refusal import AudioLessonRefusal
+from zeeguu.core.model.daily_lesson_generation import DailyLessonGeneration
 from zeeguu.core.model.db import db as flask_db  # the module `db` above has no engine
 from zeeguu.core.model.user_language import UserLanguage
 from zeeguu.core.model.user_preference import UserPreference
@@ -119,6 +120,7 @@ class DailyLessonGenerator:
         canonical_suggestion=None,
         lesson_type="three_words_lesson",
         raw_suggestion=None,
+        nightly=False,
     ):
         """
         Validate and prepare for lesson generation (synchronous, fast).
@@ -132,12 +134,14 @@ class DailyLessonGenerator:
             lesson_type: Optional type ("topic" or "situation")
             raw_suggestion: The subject as the learner typed or chose it, which
                 the lesson's settings are compared on (lesson_settings)
+            nightly: Asked for by the nightly job, not by the learner (only
+                what the log calls the day's first lesson)
 
         What it does with today's lesson (lesson_settings): none yet, it
         prepares one; one made with the settings asked for, it returns it;
         one made with other settings, it prepares a new one in its place
         while the day's regeneration is left, else returns the one there is.
-        No lesson can be made once the day's limit is reached.
+        None left after the day's lesson was deleted: no lesson (429).
 
         Returns:
             Dictionary with either error info, existing lesson, or preparation data
@@ -149,6 +153,7 @@ class DailyLessonGenerator:
             user, language, lesson_type, raw_suggestion or canonical_suggestion
         )
         replaces_lesson_id = None
+        stale_deleted = False
         log(
             f"[prepare_lesson_generation] Starting for user {user.id} ({user.name}), timezone_offset={timezone_offset}"
         )
@@ -161,7 +166,7 @@ class DailyLessonGenerator:
             lesson = DailyAudioLesson.query.get(existing_lesson["lesson_id"])
             if not lesson_settings.settings_changed(lesson, wanted):
                 return existing_lesson
-            if not lesson_settings.regeneration_left(user, language, timezone_offset):
+            if not lesson_settings.regeneration_left(user, timezone_offset):
                 return existing_lesson
             replaces_lesson_id = lesson.id
             log(f"[prepare_lesson_generation] Settings changed: regenerating lesson {lesson.id}")
@@ -173,11 +178,24 @@ class DailyLessonGenerator:
             lesson_lifecycle.delete_todays_lesson_for_user(
                 user, timezone_offset, data_folder=ZEEGUU_DATA_FOLDER
             )
+            stale_deleted = True
 
-        if replaces_lesson_id is None and not lesson_settings.regeneration_left(
-            user, language, timezone_offset
+        generation_kind = lesson_settings.generation_kind(
+            user,
+            language,
+            timezone_offset,
+            replacing=replaces_lesson_id is not None,
+            nightly=nightly,
+            # Our fault, not the learner's: making it again is no regeneration
+            first_lost=stale_deleted,
+        )
+        if (
+            replaces_lesson_id is None
+            and generation_kind == DailyLessonGeneration.REGENERATION
+            and not lesson_settings.regeneration_left(user, timezone_offset)
         ):
-            # Today's lessons were made and then deleted (More > Delete)
+            # Today's lesson was made and deleted (More > Delete), and the
+            # day's regeneration is used
             message = "You've had today's lessons. A new one comes tomorrow."
             # message: what the app's rate-limit notice shows (buildRateLimitError)
             return {"error": message, "message": message, "status_code": 429}
@@ -262,6 +280,7 @@ class DailyLessonGenerator:
             "lesson_type": lesson_type,
             "made_with": wanted,
             "replaces_lesson_id": replaces_lesson_id,
+            "generation_kind": generation_kind,
         }
 
     def select_words_for_lesson(
@@ -645,6 +664,7 @@ class DailyLessonGenerator:
         words_wanted: int = None,
         made_with: dict = None,
         replaces_lesson_id: int = None,
+        generation_kind: str = DailyLessonGeneration.REQUESTED,
     ) -> dict:
         """
         Generate a daily audio lesson for the given user with specific words.
@@ -670,9 +690,10 @@ class DailyLessonGenerator:
                 (lesson_settings.settings_for); worked out here when not given
             replaces_lesson_id: Today's lesson this one is made in place of,
                 after the learner changed its settings: once this one is saved,
-                in the same transaction, it is marked replaced if the learner
-                had not started it (hidden from today and history), and left
-                as it is if they had (it stays in history)
+                it is deleted if the learner had not started it, and left as
+                it is if they had (it stays in history)
+            generation_kind: What the log of lessons made records this one as
+                (DailyLessonGeneration.kind, from prepare_lesson_generation)
 
         Returns:
             Dictionary with lesson details or error information
@@ -855,14 +876,18 @@ class DailyLessonGenerator:
                 db.session.rollback()
                 return {"error": f"Failed to build daily lesson: {str(e)}"}
 
-            if replaces_lesson_id:
-                lesson_settings.retire_replaced_lesson(user, replaces_lesson_id)
+            # In the lesson's transaction: a failed generation is not logged
+            db.session.flush()
+            lesson_settings.log_generation(user, daily_lesson, generation_kind)
 
             # Mark progress as done
             if progress:
                 progress.mark_done()
 
             db.session.commit()
+
+            if replaces_lesson_id:
+                lesson_settings.delete_if_unheard(user, replaces_lesson_id)
 
             end_time = time.time()
             generation_time = end_time - start_time

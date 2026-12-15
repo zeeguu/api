@@ -142,7 +142,7 @@ def generate_for_user(user, lesson_type, raw_suggestion, timezone_offset):
         return f"skipped:invalid-subject ({e})"
 
     result = generator.prepare_lesson_generation(
-        user, timezone_offset, canonical, lesson_type, raw_suggestion=raw_suggestion
+        user, timezone_offset, canonical, lesson_type, raw_suggestion=raw_suggestion, nightly=True
     )
 
     if result.get("lesson_id"):
@@ -185,6 +185,7 @@ def generate_for_user(user, lesson_type, raw_suggestion, timezone_offset):
             lesson_type=lesson_type,
             is_general=is_general,
             made_with=result.get("made_with"),
+            generation_kind=result["generation_kind"],
         )
         db.session.commit()
         return "generated"

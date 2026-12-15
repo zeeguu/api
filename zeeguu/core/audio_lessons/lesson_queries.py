@@ -244,7 +244,7 @@ def today_lesson_exists(user, timezone_offset=0):
     start_of_today_utc, end_of_today_utc = user_day_range_utc(timezone_offset)
     return (
         DailyAudioLesson.query.with_entities(DailyAudioLesson.id)
-        .filter_by(user_id=user.id, language_id=user.learned_language.id, replaced_at=None)
+        .filter_by(user_id=user.id, language_id=user.learned_language.id)
         .filter(DailyAudioLesson.created_at >= start_of_today_utc)
         .filter(DailyAudioLesson.created_at <= end_of_today_utc)
         .first()
@@ -257,11 +257,11 @@ def _subject(lesson_type, suggestion):
 
 
 def todays_lesson(user, language, timezone_offset=0):
-    """The lesson made today the learner is offered: the newest, leaving out
-    any replaced by a regeneration before being heard. None if there is none."""
+    """The lesson made today the learner is offered: the newest. None if
+    there is none."""
     start_of_today_utc, end_of_today_utc = user_day_range_utc(timezone_offset)
     return (
-        DailyAudioLesson.query.filter_by(user_id=user.id, language_id=language.id, replaced_at=None)
+        DailyAudioLesson.query.filter_by(user_id=user.id, language_id=language.id)
         .filter(DailyAudioLesson.created_at >= start_of_today_utc)
         .filter(DailyAudioLesson.created_at <= end_of_today_utc)
         .order_by(DailyAudioLesson.id.desc())
@@ -368,11 +368,9 @@ def get_past_daily_lessons_for_user(
     try:
         # Every lesson but today's: those of earlier days, and one of today's
         # that a regeneration replaced after the learner had started it (kept,
-        # so they can finish it). One replaced before being heard is left out.
+        # so they can finish it; one not started is deleted, lesson_settings).
         language = user.learned_language
-        query = DailyAudioLesson.query.filter_by(
-            user_id=user.id, language_id=language.id, replaced_at=None
-        )
+        query = DailyAudioLesson.query.filter_by(user_id=user.id, language_id=language.id)
         today = todays_lesson(user, language, timezone_offset)
         if today is not None:
             query = query.filter(DailyAudioLesson.id != today.id)
