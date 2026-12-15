@@ -16,7 +16,7 @@ from zeeguu.core.exercises.cloze_alternatives import (
     judge_translation_alternative,
     normalize,
 )
-from zeeguu.core.llm_services import claude
+from zeeguu.core.llm_services import claude_client
 from zeeguu.core.llm_services.cloze_alternative_judge import ClozeAlternativeVerdict
 from zeeguu.core.model import Phrase
 from zeeguu.core.model.exercise_outcome import ExerciseOutcome
@@ -142,8 +142,8 @@ class ClozeAlternativesTest(ModelTestMixIn, TestCase):
         self.assertEqual(MeaningAlternative.query.count(), 0)
 
     def test_without_an_api_key_the_answer_is_unknown_not_an_error(self):
-        claude.shared_client.cache_clear()
-        self.addCleanup(claude.shared_client.cache_clear)
+        claude_client._client.cache_clear()
+        self.addCleanup(claude_client._client.cache_clear)
         with patch.dict("os.environ"):
             os.environ.pop("ANTHROPIC_API_KEY", None)
             result = judge_alternative(session, self.bookmark, "tænker")

@@ -32,15 +32,19 @@ def test_deepseek_is_sent_its_cap_not_what_was_asked():
     assert get_mock().last_request.json()["max_tokens"] == 8192
 
 
-def test_anthropic_is_sent_what_was_asked_when_its_model_has_no_cap():
+def test_anthropic_is_sent_what_was_asked_when_its_model_has_no_cap(monkeypatch):
     sent = {}
 
     def create(**kwargs):
         sent.update(kwargs)
         return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="ok")])
 
+    from zeeguu.core.llm_services import claude_client
+
+    monkeypatch.setattr(
+        claude_client, "_client", lambda *a: SimpleNamespace(messages=SimpleNamespace(create=create))
+    )
     service = AnthropicService(api_key="test")
-    service.client = SimpleNamespace(messages=SimpleNamespace(create=create))
     assert service.generate_text("u", max_tokens=16000) == "ok"
     assert sent["max_tokens"] == 16000
 

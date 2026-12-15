@@ -10,13 +10,13 @@ def _clients(monkeypatch, **options):
 
 def test_interactive_options_reach_both_providers(monkeypatch):
     anthropic, deepseek = _clients(monkeypatch, timeout=20, max_retries=0)
-    assert anthropic.client.timeout == 20
-    assert anthropic.client.max_retries == 0
+    assert anthropic.timeout == 20
+    assert anthropic.max_retries == 0
     assert deepseek.timeout == 20
 
 
 def test_defaults_unchanged_for_background_callers(monkeypatch):
     anthropic, deepseek = _clients(monkeypatch)
-    assert anthropic.client.timeout == 120
-    assert anthropic.client.max_retries == 2
+    assert anthropic.timeout == 120
+    assert anthropic.max_retries == 2
     assert deepseek.timeout == 120

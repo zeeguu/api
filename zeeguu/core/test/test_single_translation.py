@@ -2,9 +2,11 @@
 
 import json
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
+from zeeguu.core.llm_services import claude_client
 from zeeguu.core.llm_services.single_translation import lists_options, pick_one
 from zeeguu.core.llm_services.translation_validator import TranslationValidator
 
@@ -117,13 +119,16 @@ class FakeClient:
             "literal_meaning": "",
             **self.replies.pop(0),
         }
-        return SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(reply))])
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text=json.dumps(reply))], stop_reason="end_turn"
+        )
 
 
 def validate(client, word, translation):
     validator = object.__new__(TranslationValidator)  # __init__ needs an API key
-    validator.client = client
-    return validator.validate_and_classify(word, translation, "Han har breve som skal sendes i dag.", "da", "en")
+    validator.api_key = "test"
+    with patch.object(claude_client, "_client", lambda *a: client):
+        return validator.validate_and_classify(word, translation, "Han har breve som skal sendes i dag.", "da", "en")
 
 
 def test_a_fix_that_lists_options_is_asked_again():

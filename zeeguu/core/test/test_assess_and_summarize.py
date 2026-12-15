@@ -187,7 +187,7 @@ class HaikuStopSequenceTest(TestCase):
 
     def _complete(self, payload):
         from anthropic.types import Message
-        from zeeguu.core.llm_services import haiku_client
+        from zeeguu.core.llm_services import claude_client, haiku_client
 
         response = Message.model_validate(
             {
@@ -200,7 +200,7 @@ class HaikuStopSequenceTest(TestCase):
             }
         )
         with patch.dict("os.environ", {"ANTHROPIC_TEXT_SIMPLIFICATION_KEY": "k"}), patch.object(
-            haiku_client.anthropic, "Anthropic"
+            claude_client, "_client"
         ) as client:
             client.return_value.messages.create.return_value = response
             text = haiku_client.haiku_completion_or_raise(

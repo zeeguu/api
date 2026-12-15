@@ -39,7 +39,7 @@ app.app_context().push()
 
 from sqlalchemy import text
 
-from zeeguu.core.llm_services import claude
+from zeeguu.core.llm_services import claude_client
 from zeeguu.core.llm_services.prompts.translation_validator import (
     PROMPT_VERSION,
     VALIDATION_SCHEMA,
@@ -104,7 +104,7 @@ def prompt_for(fix):
 def params(prompt):
     return {
         "model": TranslationValidator.MODEL_NAME,
-        **claude.request_options(TranslationValidator.MODEL_NAME),
+        **claude_client.request_options(TranslationValidator.MODEL_NAME),
         "max_tokens": 1000,
         "output_config": {"format": {"type": "json_schema", "schema": VALIDATION_SCHEMA}},
         "messages": [{"role": "user", "content": prompt}],
@@ -136,7 +136,7 @@ def first_answers(client, batch_id):
         if entry.result.type == "succeeded":
             try:
                 answers[entry.custom_id] = TranslationValidator._parse_response(
-                    claude.response_text(entry.result.message).strip()
+                    claude_client.response_text(entry.result.message).strip()
                 )
             except Exception as e:
                 print(f"  {entry.custom_id}: unparseable reply ({e})")

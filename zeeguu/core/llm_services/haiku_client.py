@@ -1,10 +1,7 @@
 """
-Shared client for one-shot completions against Anthropic's Haiku model.
-
-This is the "real-time, text-simplification key" Anthropic family
-(ANTHROPIC_TEXT_SIMPLIFICATION_KEY), separate from `AnthropicService`
-(which uses ANTHROPIC_API_KEY + Sonnet for background pipelines). Both go
-through the Anthropic SDK and `claude.request_options` / `claude.response_text`.
+Haiku through `claude_client.claude_chat`, on the "real-time,
+text-simplification key" (ANTHROPIC_TEXT_SIMPLIFICATION_KEY), so its spend
+and its cap are apart from the other Anthropic calls on ANTHROPIC_API_KEY.
 
 `haiku_chat` sends any message content (text, or blocks such as an image) and
 returns the text with its stop reason, for callers that read the stop reason
@@ -19,21 +16,13 @@ two one-shot text entry points:
 """
 
 import os
-from dataclasses import dataclass
 from typing import Optional
 
-import anthropic
-
 from zeeguu.logging import log
-from zeeguu.core.llm_services import claude, models
+from zeeguu.core.llm_services import models
+from zeeguu.core.llm_services.claude_client import ClaudeReply, claude_chat
 
 HAIKU_MODEL = models.ANTHROPIC_HAIKU
-
-
-@dataclass(frozen=True)
-class HaikuReply:
-    text: str  # the text blocks as the model wrote them; "" when it wrote none
-    stop_reason: Optional[str]  # "end_turn", "max_tokens", "refusal", ...
 
 
 def _create(
@@ -43,22 +32,22 @@ def _create(
     timeout: int,
     stop_sequences: Optional[list] = None,
     model: str = HAIKU_MODEL,
-):
+) -> ClaudeReply:
     api_key = os.environ.get("ANTHROPIC_TEXT_SIMPLIFICATION_KEY")
     if not api_key:
         raise RuntimeError("ANTHROPIC_TEXT_SIMPLIFICATION_KEY not set")
     # No retries: `timeout` is what the caller budgets for the whole call (some
     # are fallbacks a user is waiting on), and the SDK retries timeouts too, so
     # its default of 2 would triple the wait.
-    client = anthropic.Anthropic(api_key=api_key, timeout=timeout, max_retries=0)
-    extra = {"stop_sequences": stop_sequences} if stop_sequences else {}
-    return client.messages.create(
+    return claude_chat(
+        [{"role": "user", "content": content}],
         model=model,
-        **claude.request_options(model),
-        **claude.sampling_options(model, temperature),
-        **extra,
-        max_tokens=claude.max_tokens(model, max_tokens),
-        messages=[{"role": "user", "content": content}],
+        max_tokens=max_tokens,
+        timeout=timeout,
+        api_key=api_key,
+        max_retries=0,
+        temperature=temperature,
+        stop=stop_sequences,
     )
 
 
@@ -69,15 +58,14 @@ def haiku_chat(
     temperature: float,
     timeout: int,
     model: str = HAIKU_MODEL,
-) -> HaikuReply:
+) -> ClaudeReply:
     """Send one user message (a string, or content blocks such as an image and
     a text) and return the reply's text and stop reason. `max_tokens` is what
-    the reply needs; room for thinking is added here (claude.max_tokens).
+    the reply needs; room for thinking is added by claude_chat.
 
     Raises RuntimeError without the key, and the SDK's typed errors as they come.
     """
-    response = _create(content, max_tokens, temperature, timeout, model=model)
-    return HaikuReply(text=claude.response_text(response), stop_reason=response.stop_reason)
+    return _create(content, max_tokens, temperature, timeout, model=model)
 
 
 def haiku_completion(
@@ -92,19 +80,19 @@ def haiku_completion(
     truncated reply). Logs the failure.
     """
     try:
-        response = _create(prompt, max_tokens, temperature, timeout)
+        reply = _create(prompt, max_tokens, temperature, timeout)
         # stop_reason "max_tokens" means the reply was cut off at the cap — the
         # text is incomplete and any caller parsing it (JSON, structured fields)
         # gets garbage. Treat truncation as a failure so callers fall back or
         # surface an error instead of promoting a half-finished result. Callers
         # that need longer output should raise max_tokens.
-        if response.stop_reason == "max_tokens":
+        if reply.stop_reason == "max_tokens":
             log(f"Haiku output truncated at max_tokens={max_tokens}")
             return None
-        if response.stop_reason == "refusal":
+        if reply.stop_reason == "refusal":
             log("Haiku declined the request")
             return None
-        return claude.response_text(response)
+        return reply.text
     except Exception as e:
         log(f"Haiku completion failed: {e}")
         return None
@@ -126,10 +114,10 @@ def haiku_completion_or_raise(
     back on the end of the text (Anthropic strips it), so the caller reads the
     reply exactly as the model wrote it, just cut short.
     """
-    response = _create(prompt, max_tokens, temperature, timeout, stop_sequences)
+    reply = _create(prompt, max_tokens, temperature, timeout, stop_sequences)
     # Haiku 5.5's safety classifiers can decline (HTTP 200, no text); Haiku has
     # no server-side fallback model, so this surfaces as a failure.
-    if response.stop_reason == "refusal":
+    if reply.stop_reason == "refusal":
         raise Exception("Haiku declined the request (stop_reason refusal)")
     # NOTE: deliberately does NOT treat stop_reason "max_tokens" as an error.
     # The fail-soft haiku_completion does (truncation -> None -> fallback), but
@@ -137,7 +125,7 @@ def haiku_completion_or_raise(
     # inputs that can legitimately hit the cap; raising here would turn stored
     # (truncated) simplifications into pipeline failures and shrink feed
     # inventory. Left as-is on purpose — revisit alongside the chunking work.
-    text = claude.response_text(response)
-    if response.stop_reason == "stop_sequence" and response.stop_sequence:
-        text += response.stop_sequence
+    text = reply.text
+    if reply.stop_reason == "stop_sequence" and reply.stop_sequence:
+        text += reply.stop_sequence
     return text

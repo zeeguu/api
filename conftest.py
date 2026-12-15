@@ -98,6 +98,18 @@ def _fail_on_network_access():
         )
 
 
+@pytest.fixture(autouse=True)
+def _fresh_claude_clients():
+    """claude_client caches one Anthropic client per (key, timeout, retries).
+    A test that fakes anthropic.Anthropic must not get a client cached by an
+    earlier test, nor leave its fake behind for the next."""
+    from zeeguu.core.llm_services import claude_client
+
+    claude_client._client.cache_clear()
+    yield
+    claude_client._client.cache_clear()
+
+
 def pytest_sessionfinish(session, exitstatus):
     # Attempts outside any test (collection, session fixtures) have no test to fail.
     outside = sorted({h for t, h in _network_attempts if t == "outside any test"})

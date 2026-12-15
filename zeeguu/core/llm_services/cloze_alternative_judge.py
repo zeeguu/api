@@ -7,7 +7,8 @@ verdicts so each (meaning, typed word) is judged once.
 import json
 from dataclasses import dataclass
 
-from zeeguu.core.llm_services import claude, models
+from zeeguu.core.llm_services import models
+from zeeguu.core.llm_services.claude_client import claude_chat
 from zeeguu.core.model.language import Language
 from zeeguu.logging import log
 
@@ -40,14 +41,16 @@ class ClozeAlternativeJudge:
             target_lang=Language.LANGUAGE_NAMES.get(target_lang, target_lang),
         )
         try:
-            response = claude.shared_client(TIMEOUT_SECONDS, max_retries=0).messages.create(
-                model=self.MODEL_NAME,
-                **claude.request_options(self.MODEL_NAME),
-                max_tokens=300,
-                output_config={"format": {"type": "json_schema", "schema": CLOZE_ALTERNATIVE_SCHEMA}},
-                messages=[{"role": "user", "content": prompt}],
+            reply = json.loads(
+                claude_chat(
+                    [{"role": "user", "content": prompt}],
+                    model=self.MODEL_NAME,
+                    max_tokens=300,
+                    timeout=TIMEOUT_SECONDS,
+                    max_retries=0,
+                    schema=CLOZE_ALTERNATIVE_SCHEMA,
+                ).text
             )
-            reply = json.loads(claude.response_text(response))
         except Exception as e:
             log(f"[CLOZE-ALTERNATIVE] judge failed for '{typed}' vs '{expected}': {e}")
             return None

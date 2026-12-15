@@ -22,7 +22,7 @@ from typing import List, Dict, Optional
 from threading import Lock
 
 from zeeguu.core.llm_services import models
-from zeeguu.core.llm_services import claude
+from zeeguu.core.llm_services.claude_client import SDK_DEFAULT_TIMEOUT, claude_chat
 
 logger = logging.getLogger(__name__)
 
@@ -126,23 +126,14 @@ JSON:"""
     def __init__(self, language_code: str):
         self.language_code = language_code
         self.language_name = LANG_NAMES.get(language_code, language_code)
-        self._client = None
 
     @property
-    def client(self):
-        """Lazy initialization of Anthropic client."""
-        if self._client is None:
-            try:
-                import anthropic
-                api_key = os.environ.get("ANTHROPIC_API_KEY")
-                if not api_key:
-                    logger.warning("ANTHROPIC_API_KEY not set, LLM MWE detection disabled")
-                    return None
-                self._client = anthropic.Anthropic(api_key=api_key)
-            except ImportError:
-                logger.warning("anthropic package not installed, LLM MWE detection disabled")
-                return None
-        return self._client
+    def api_key(self):
+        """The Anthropic key, or None: then LLM MWE detection is off."""
+        api_key = os.environ.get("ANTHROPIC_API_KEY")
+        if not api_key:
+            logger.warning("ANTHROPIC_API_KEY not set, LLM MWE detection disabled")
+        return api_key
 
     def detect(self, tokens: List[Dict]) -> List[Dict]:
         """
@@ -161,7 +152,7 @@ JSON:"""
                 }
             ]
         """
-        if not self.client:
+        if not self.api_key:
             return []
 
         # Skip very short sentences (unlikely to have MWEs)
@@ -180,14 +171,13 @@ JSON:"""
         )
 
         try:
-            response = self.client.messages.create(
+            response_text = claude_chat(
+                [{"role": "user", "content": prompt}],
                 model=models.MWE_DETECTION,
-                **claude.request_options(models.MWE_DETECTION),
                 max_tokens=500,
-                messages=[{"role": "user", "content": prompt}]
-            )
-
-            response_text = claude.response_text(response).strip()
+                timeout=SDK_DEFAULT_TIMEOUT,
+                api_key=self.api_key,
+            ).text.strip()
             mwe_groups = self._parse_response(response_text, len(tokens))
 
             if mwe_groups:
@@ -398,21 +388,11 @@ JSON:"""
         self.language_code = language_code
         self.language_name = LANG_NAMES.get(language_code, language_code)
         self.stanza_strategy = get_strategy_for_language(language_code)
-        self._client = None
 
     @property
-    def client(self):
-        """Lazy initialization of Anthropic client."""
-        if self._client is None:
-            try:
-                import anthropic
-                api_key = os.environ.get("ANTHROPIC_API_KEY")
-                if not api_key:
-                    return None
-                self._client = anthropic.Anthropic(api_key=api_key)
-            except ImportError:
-                return None
-        return self._client
+    def api_key(self):
+        """The Anthropic key, or None: then the LLM is not asked."""
+        return os.environ.get("ANTHROPIC_API_KEY")
 
     def detect_batch(self, all_sentences: List[List[Dict]]) -> List[List[Dict]]:
         """
@@ -438,7 +418,7 @@ JSON:"""
             return cached
 
         # If LLM unavailable, fall back to Stanza (but DON'T cache - Stanza results are often wrong)
-        if not self.client:
+        if not self.api_key:
             logger.warning("LLM unavailable, falling back to Stanza (not caching)")
             return [self.stanza_strategy.detect(tokens) for tokens in all_sentences]
 
@@ -451,14 +431,13 @@ JSON:"""
 
         # Single LLM call for all sentences
         try:
-            response = self.client.messages.create(
+            response_text = claude_chat(
+                [{"role": "user", "content": prompt}],
                 model=models.MWE_DETECTION,
-                **claude.request_options(models.MWE_DETECTION),
                 max_tokens=2000,
-                messages=[{"role": "user", "content": prompt}]
-            )
-
-            response_text = claude.response_text(response).strip()
+                timeout=SDK_DEFAULT_TIMEOUT,
+                api_key=self.api_key,
+            ).text.strip()
             batch_results = self._parse_batch_response_full(response_text, all_sentences)
 
             # Build final results array

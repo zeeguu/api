@@ -22,7 +22,7 @@ import logging
 from typing import Optional
 
 from zeeguu.core.llm_services import models
-from zeeguu.core.llm_services import claude
+from zeeguu.core.llm_services.claude_client import claude_chat
 
 logger = logging.getLogger(__name__)
 
@@ -94,16 +94,14 @@ def translate_word_in_context(
     )
 
     try:
-        client = claude.shared_client(timeout)
-
-        response = client.messages.create(
+        reply = claude_chat(
+            [{"role": "user", "content": prompt}],
             model=models.WORD_TRANSLATION,
-            **claude.request_options(models.WORD_TRANSLATION),
             max_tokens=50,
-            messages=[{"role": "user", "content": prompt}],
+            timeout=timeout,
         )
 
-        translation = claude.response_text(response).strip().strip('"\'.')
+        translation = reply.text.strip().strip('"\'.')
         logger.debug(f"LLM translated '{word}' -> '{translation}'")
         return translation or None
     except Exception as e:
@@ -143,16 +141,14 @@ def translate_separated_mwe(
     )
 
     try:
-        client = claude.shared_client(timeout)
-
-        response = client.messages.create(
+        reply = claude_chat(
+            [{"role": "user", "content": prompt}],
             model=models.MWE_TRANSLATION,
-            **claude.request_options(models.MWE_TRANSLATION),
             max_tokens=50,  # Short response expected
-            messages=[{"role": "user", "content": prompt}]
+            timeout=timeout,
         )
 
-        translation = claude.response_text(response).strip()
+        translation = reply.text.strip()
 
         # Clean up translation (remove quotes, punctuation)
         translation = translation.strip('"\'.')
@@ -207,16 +203,14 @@ Return JSON mapping each MWE to its translation:
 JSON:"""
 
     try:
-        client = claude.shared_client(timeout)
-
-        response = client.messages.create(
+        reply = claude_chat(
+            [{"role": "user", "content": prompt}],
             model=models.MWE_TRANSLATION,
-            **claude.request_options(models.MWE_TRANSLATION),
             max_tokens=200,
-            messages=[{"role": "user", "content": prompt}]
+            timeout=timeout,
         )
 
-        content = claude.response_text(response).strip()
+        content = reply.text.strip()
 
         # Parse JSON from response
         if "```json" in content:
