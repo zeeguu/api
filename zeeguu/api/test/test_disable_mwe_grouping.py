@@ -18,8 +18,8 @@ def _ungroup(client, **extra):
 
 
 def test_a_separated_expression_ungroups_without_a_bookmark(client):
-    # A separated MWE gets no bookmark when translated (get_one_translation),
-    # so the reader has no bookmark id to send. Ungrouping must still stick.
+    # Separated MWEs looked up before #769 have no bookmark, so the reader
+    # has no bookmark id to send. Ungrouping must still stick.
     article, response = _ungroup(client)
     assert response.status_code == 200
     assert response.json["success"] is True
