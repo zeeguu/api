@@ -15,7 +15,8 @@ from typing import List, Optional
 
 import requests
 
-from zeeguu.core.llm_services import models
+from zeeguu.core.llm_services import ledger, models
+from zeeguu.core.llm_services.ledger_labels import CallOutcome
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 
@@ -28,6 +29,10 @@ class DeepSeekAPIError(Exception):
         self.status_code = status_code
         self.body = body
         super().__init__(f"DeepSeek API error: {status_code} - {body[:500]}")
+
+
+class DeepSeekEmptyReply(Exception):
+    """DeepSeek answered 200 with a body that has no choices."""
 
 
 @dataclass(frozen=True)
@@ -57,7 +62,9 @@ def deepseek_chat(
 
     Raises DeepSeekAPIError on a non-200 status, requests.exceptions.ReadTimeout
     past the deadline, and the other requests exceptions as they come (a
-    ConnectionError means DeepSeek was never reached).
+    ConnectionError means DeepSeek was never reached), and DeepSeekEmptyReply
+    on a reply without choices. Every call is counted in the LLM ledger
+    (ledger.provider_call), with the task its caller labeled.
     """
     payload = {
         "model": model,
@@ -70,31 +77,46 @@ def deepseek_chat(
     if json_output:
         payload["response_format"] = {"type": "json_object"}
 
-    deadline = time.monotonic() + timeout
-    response = requests.post(
-        f"{base_url}/chat/completions",
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        json=payload,
-        timeout=timeout,
-        stream=True,
-    )
-    try:
-        if response.status_code != 200:
-            raise DeepSeekAPIError(response.status_code, response.text)
-        result = json.loads(_read_body(response, deadline, timeout))
-    finally:
-        response.close()
+    with ledger.provider_call(model, _outcome_of_error) as call:
+        deadline = time.monotonic() + timeout
+        response = requests.post(
+            f"{base_url}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=timeout,
+            stream=True,
+        )
+        try:
+            if response.status_code != 200:
+                raise DeepSeekAPIError(response.status_code, response.text)
+            result = json.loads(_read_body(response, deadline, timeout))
+        finally:
+            response.close()
 
-    if not result.get("choices"):
-        raise Exception(f"DeepSeek API returned no choices: {str(result)[:500]}")
+        if not result.get("choices"):
+            raise DeepSeekEmptyReply(f"DeepSeek API returned no choices: {str(result)[:500]}")
+        usage = result.get("usage") or {}
+        call.answered(usage.get("prompt_tokens"), usage.get("completion_tokens"))
     choice = result["choices"][0]
     return DeepSeekReply(
         text=choice["message"]["content"] or "",
         finish_reason=choice.get("finish_reason"),
     )
+
+
+def _outcome_of_error(e: Exception):
+    """How a failed call counts in the ledger; None when it is not DeepSeek's
+    doing. A Timeout is our deadline (connect, or _read_body's)."""
+    if isinstance(e, requests.exceptions.Timeout):
+        return CallOutcome.TIMED_OUT
+    # RequestException: never reached, or the connection dropped;
+    # JSONDecodeError (a ValueError): a body that is not JSON
+    if isinstance(e, (DeepSeekAPIError, DeepSeekEmptyReply, requests.exceptions.RequestException, json.JSONDecodeError)):
+        return CallOutcome.PROVIDER_ERROR
+    return None
 
 
 def _read_body(response, deadline: float, timeout: int) -> bytes:

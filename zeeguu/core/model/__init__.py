@@ -43,6 +43,7 @@ from .example_sentence import ExampleSentence
 from .example_sentence_context import ExampleSentenceContext
 from .example_sentence_misfit import ExampleSentenceMisfit
 from .example_generation_attempt import ExampleGenerationAttempt
+from .llm_ledger import LLMFailure, LLMDailyCallStats
 
 
 from .cohort import Cohort

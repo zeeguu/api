@@ -1,0 +1,282 @@
+"""
+Records LLM calls and failures in the ledger (docs ADR 054).
+
+- `provider_call(model, classify)`: wraps one provider request in
+  claude_client.claude_chat and deepseek_client.deepseek_chat. Counts it in
+  llm_daily_call_stats, and writes an llm_failure row when it timed out or
+  the provider failed.
+- `llm_task(task, prompt_version=..., ...)`: callers label the calls made
+  inside it. A call outside any block is counted as `unlabeled`.
+- `record_llm_failure(...)`: a check that rejected an answer.
+
+A record never changes the request's outcome. Rows are written in a session
+of their own, committed at once, so the caller's rollback cannot erase them;
+if writing fails, the error goes to the log and Sentry, and the request goes
+on. Tests turn recording off (root conftest.py); RECORDING is that switch.
+"""
+
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Callable, Optional
+
+from zeeguu.core.llm_services.ledger_labels import (
+    CallOutcome,
+    FailureKind,
+    LLMCheck,
+    LLMTask,
+)
+from zeeguu.logging import log
+
+RECORDING = True
+
+# A rejected answer is kept whole up to here: a lesson script is a few KB
+MAX_OUTPUT_CHARS = 64_000
+MAX_DETAIL_CHARS = 2_000
+
+
+@dataclass(frozen=True)
+class _Labels:
+    task: LLMTask
+    prompt_version: Optional[str]
+    task_run_id: Optional[str]
+    user_id: Optional[int]
+    subject_id: Optional[int]
+
+
+_UNLABELED = _Labels(LLMTask.UNLABELED, None, None, None, None)
+_labels: ContextVar[_Labels] = ContextVar("llm_task", default=_UNLABELED)
+
+
+@contextmanager
+def llm_task(
+    task: LLMTask,
+    *,
+    prompt_version: Optional[str] = None,
+    user_id: Optional[int] = None,
+    subject_id: Optional[int] = None,
+):
+    """
+    Label the LLM calls made inside the block. One block is one run of the
+    task: all its attempts share a task_run_id, so wrap the whole retry loop,
+    not each attempt. A nested block is a run of its own.
+    """
+    token = _labels.set(_Labels(task, prompt_version, uuid.uuid4().hex, user_id, subject_id))
+    try:
+        yield
+    finally:
+        _labels.reset(token)
+
+
+class _Call:
+    """What the provider reported for an answered call."""
+
+    input_tokens = 0
+    output_tokens = 0
+
+    def answered(self, input_tokens, output_tokens):
+        self.input_tokens = _count(input_tokens)
+        self.output_tokens = _count(output_tokens)
+
+
+@contextmanager
+def provider_call(model: str, classify: Callable[[Exception], Optional[CallOutcome]]):
+    """
+    Wrap one provider request. Inside, call `call.answered(input, output)`
+    with the tokens the provider reported. An exception is classified by
+    `classify` (TIMED_OUT, PROVIDER_ERROR, or None for one that is not the
+    provider's, e.g. a bug of ours, which is not counted) and re-raised.
+    """
+    call = _Call()
+    try:
+        yield call
+    except Exception as e:
+        outcome = classify(e)
+        if outcome is not None:
+            record_call(model, outcome, detail=_describe(e))
+        raise
+    record_call(model, CallOutcome.ANSWERED, call.input_tokens, call.output_tokens)
+
+
+def record_call(
+    model: str,
+    outcome: CallOutcome,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    detail: Optional[str] = None,
+):
+    """Count one call; a timeout or provider error is also an llm_failure row."""
+    labels = _labels.get()
+
+    def write(session):
+        generator_id = _generator_id(session, model, labels.prompt_version)
+        _add_to_daily_stats(session, labels.task, generator_id, outcome, input_tokens, output_tokens)
+        if outcome is not CallOutcome.ANSWERED:
+            session.add(_failure(labels, generator_id, FailureKind(outcome.value), detail=detail))
+        return generator_id
+
+    _write(write, model, labels.prompt_version)
+
+
+def record_llm_failure(
+    model: str,
+    check: LLMCheck,
+    *,
+    detail: str,
+    output: Optional[str],
+    attempt: int,
+    max_attempts: int,
+    we_stopped_asking: bool,
+):
+    """
+    One of our checks rejected an answer of `model`. Each rejected attempt is
+    one call: attempt 2 of 3 is the second rejection of this check in this
+    run. `we_stopped_asking`: no further attempt follows, because the check
+    is out of attempts or gave up early (the correctness check does, when the
+    word pair itself is confirmed wrong).
+    """
+    labels = _labels.get()
+
+    def write(session):
+        generator_id = _generator_id(session, model, labels.prompt_version)
+        session.add(
+            _failure(
+                labels,
+                generator_id,
+                FailureKind.REJECTED_BY_US,
+                detail=detail,
+                check=check,
+                attempt=attempt,
+                max_attempts=max_attempts,
+                we_stopped_asking=we_stopped_asking,
+                output=output,
+            )
+        )
+        return generator_id
+
+    _write(write, model, labels.prompt_version)
+
+
+def _failure(labels, generator_id, kind, *, detail, check=None, attempt=None, max_attempts=None,
+             we_stopped_asking=None, output=None):
+    from zeeguu.core.model.llm_ledger import LLMFailure
+
+    return LLMFailure(
+        created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        task=labels.task,
+        ai_generator_id=generator_id,
+        kind=kind,
+        check_name=check,
+        attempt=attempt,
+        max_attempts=max_attempts,
+        we_stopped_asking=we_stopped_asking,
+        task_run_id=labels.task_run_id,
+        detail=detail[:MAX_DETAIL_CHARS] if detail else detail,
+        output=output[:MAX_OUTPUT_CHARS] if output else output,
+        user_id=labels.user_id,
+        subject_id=labels.subject_id,
+    )
+
+
+def _add_to_daily_stats(session, task, generator_id, outcome, input_tokens, output_tokens):
+    """
+    Add one call to its row, creating the row with the day's first call, in a
+    single statement: workers counting the same row at once each add theirs
+    (INSERT ... ON DUPLICATE KEY UPDATE x = x + new), none overwrites another.
+    """
+    from zeeguu.core.model.llm_ledger import LLMDailyCallStats
+
+    table = LLMDailyCallStats.__table__
+    values = dict(
+        day=datetime.now(timezone.utc).date(),
+        task=task,
+        ai_generator_id=generator_id,
+        outcome=outcome,
+        calls=1,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+    )
+    if session.get_bind().dialect.name == "mysql":
+        from sqlalchemy.dialects.mysql import insert
+
+        statement = insert(table).values(**values)
+        new = statement.inserted
+        statement = statement.on_duplicate_key_update(
+            calls=table.c.calls + 1,
+            input_tokens=table.c.input_tokens + new.input_tokens,
+            output_tokens=table.c.output_tokens + new.output_tokens,
+        )
+    else:  # SQLite, in tests
+        from sqlalchemy.dialects.sqlite import insert
+
+        statement = insert(table).values(**values)
+        new = statement.excluded
+        statement = statement.on_conflict_do_update(
+            index_elements=["day", "task", "ai_generator_id", "outcome"],
+            set_=dict(
+                calls=table.c.calls + 1,
+                input_tokens=table.c.input_tokens + new.input_tokens,
+                output_tokens=table.c.output_tokens + new.output_tokens,
+            ),
+        )
+    session.execute(statement)
+
+
+# (model, prompt_version) -> ai_generator.id, once committed: a per-process
+# cache, so a generator is looked up once, not on every call
+_generator_ids = {}
+
+
+def _generator_id(session, model, prompt_version):
+    key = (model, prompt_version)
+    if key in _generator_ids:
+        return _generator_ids[key]
+    from zeeguu.core.model.ai_generator import AIGenerator
+
+    return AIGenerator.find_or_create(session, model, prompt_version).id
+
+
+def _write(write, model, prompt_version):
+    """Run `write(session)` in a session of its own and commit. Never raises."""
+    if not RECORDING:
+        return
+    try:
+        engine = _engine()
+        if engine is None:
+            return
+        from sqlalchemy.orm import Session
+
+        with Session(bind=engine) as session:
+            generator_id = write(session)
+            session.commit()
+        # Only now: an id from a rolled-back insert would not exist
+        _generator_ids[(model, prompt_version)] = generator_id
+    except Exception as e:
+        log(f"[llm ledger] could not record a call of {model}: {e}")
+        from sentry_sdk import capture_exception
+
+        capture_exception(e)
+
+
+def _engine():
+    """The app's database; None in a script without the app, which has no
+    database to write to."""
+    import flask
+
+    if not flask.has_app_context():
+        return None
+    from zeeguu.core.model.db import db
+
+    return db.engine
+
+
+def _count(tokens) -> int:
+    return tokens if isinstance(tokens, int) else 0
+
+
+def _describe(e: Exception) -> str:
+    status = getattr(e, "status_code", None)
+    text = f"{type(e).__name__}: {e}"
+    return f"HTTP {status}: {text}" if status else text
