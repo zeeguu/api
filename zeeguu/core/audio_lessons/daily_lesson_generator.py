@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone, timedelta
 import traceback
 
+from sqlalchemy import inspect
 from sqlalchemy.orm import sessionmaker
 
 from zeeguu.config import ZEEGUU_DATA_FOLDER
@@ -640,6 +641,32 @@ class DailyLessonGenerator:
             return
         daily_lesson.dialogue_tuning = lesson_tuning.as_dict(tuning)
 
+    @staticmethod
+    def _fail(progress, message, daily_lesson):
+        """
+        End a failed generation: no lesson is left behind, and the error is
+        recorded.
+
+        A half-built lesson (no audio, often no segments) that stays in the
+        database is worse than none: the learner's app finds a lesson for
+        today it cannot play (404, loading forever), and the nightly job
+        counts them as paused on it (9 Dec 2026, "German politics"; 6 such
+        lessons in prod). It got there two ways: the error was committed
+        before the rollback, and commits made along the way (each word's
+        progress, the word lessons saved to the shared cache) saved the
+        pending lesson with them. So: roll back, then delete the lesson if a
+        commit had already saved it (its segments go with it), then record
+        the error. Its dialogue and word lessons stay: they are a cache the
+        next attempt reuses. The progress row survives the rollback: it was
+        committed when generation started.
+        """
+        db.session.rollback()
+        if daily_lesson is not None and inspect(daily_lesson).persistent:
+            db.session.delete(daily_lesson)
+        if progress:
+            progress.mark_error(message)
+        db.session.commit()
+
     def generate_daily_lesson(
         self,
         user: User,
@@ -692,6 +719,7 @@ class DailyLessonGenerator:
         # Words whose pair the check found wrong: fixed after this lesson's
         # transaction has ended, whichever way it ends (fix_refused_pair)
         pairs_to_fix = []
+        daily_lesson = None  # for _fail, when generation fails before it exists
 
         try:
             log(
@@ -735,10 +763,7 @@ class DailyLessonGenerator:
                     )
                 except Exception as e:
                     log(f"[generate_daily_lesson] Failed to generate dialogue: {str(e)}")
-                    if progress:
-                        progress.mark_error(f"Failed to generate dialogue: {str(e)}")
-                        db.session.commit()
-                    db.session.rollback()
+                    self._fail(progress, f"Failed to generate dialogue: {str(e)}", daily_lesson)
                     return {"error": f"Failed to generate dialogue: {str(e)}"}
 
                 daily_lesson.add_dialogue_segment(
@@ -800,10 +825,7 @@ class DailyLessonGenerator:
                         log(
                             f"[generate_daily_lesson] Failed to generate audio lesson meaning for {meaning.origin.content}: {str(e)}"
                         )
-                        if progress:
-                            progress.mark_error(f"Failed on word '{meaning.origin.content}': {str(e)}")
-                            db.session.commit()
-                        db.session.rollback()
+                        self._fail(progress, f"Failed on word '{meaning.origin.content}': {str(e)}", daily_lesson)
                         return {
                             "error": f"Failed to generate audio lesson meaning: {str(e)}",
                             "word": meaning.origin.content,
@@ -815,17 +837,6 @@ class DailyLessonGenerator:
                         audio_lesson_meaning=audio_lesson_meaning,
                         sequence_order=len(taught),
                     )
-
-                # Words not yet scheduled are scheduled once the lesson teaches
-                # them, and only then: a spare left unused stays as it was. The
-                # word selector already checked there is room in the schedule.
-                unscheduled_ids = {w.id for w in unscheduled_words}
-                for user_word in taught:
-                    if user_word.id in unscheduled_ids:
-                        FourLevelsPerWord.find_or_create(db.session, user_word)
-                        log(
-                            f"[generate_daily_lesson] Scheduled unscheduled word: {user_word.meaning.origin.content}"
-                        )
 
                 # Not for an A0 learner: their settings count in A0 steps,
                 # which word lessons (written at A1) do not have, so these
@@ -839,10 +850,7 @@ class DailyLessonGenerator:
                     words = ", ".join(w.meaning.origin.content for w in refused)
                     message = f"No word could be taught correctly: {words}"
                     log(f"[generate_daily_lesson] {message}")
-                    if progress:
-                        progress.mark_error(message)
-                        db.session.commit()
-                    db.session.rollback()
+                    self._fail(progress, message, daily_lesson)
                     return {"error": message}
 
             # Build the final concatenated MP3 for the daily lesson
@@ -859,15 +867,26 @@ class DailyLessonGenerator:
 
             except Exception as e:
                 log(f"[generate_daily_lesson] Failed to build daily lesson: {str(e)}")
-                if progress:
-                    progress.mark_error(f"Failed to build daily lesson: {str(e)}")
-                    db.session.commit()
-                db.session.rollback()
+                self._fail(progress, f"Failed to build daily lesson: {str(e)}", daily_lesson)
                 return {"error": f"Failed to build daily lesson: {str(e)}"}
 
             # In the lesson's transaction: a failed generation is not logged
             db.session.flush()
             lesson_regeneration.log_generation(user, daily_lesson, generation_kind)
+
+            # Words not yet scheduled are scheduled once the lesson teaches
+            # them, and only then: a spare left unused stays as it was. The
+            # word selector already checked there is room in the schedule.
+            # Last, once the lesson is built: find_or_create commits by
+            # itself, so a schedule made before a failed build outlived the
+            # lesson, and the learner practiced a word no lesson taught.
+            unscheduled_ids = {w.id for w in unscheduled_words}
+            for user_word in taught:
+                if user_word.id in unscheduled_ids:
+                    FourLevelsPerWord.find_or_create(db.session, user_word)
+                    log(
+                        f"[generate_daily_lesson] Scheduled unscheduled word: {user_word.meaning.origin.content}"
+                    )
 
             # Mark progress as done
             if progress:
@@ -888,10 +907,7 @@ class DailyLessonGenerator:
             }
 
         except Exception as e:
-            if progress:
-                progress.mark_error(str(e))
-                db.session.commit()
-            db.session.rollback()
+            self._fail(progress, str(e), daily_lesson)
             log(
                 f"[generate_daily_lesson] Unexpected error in daily lesson generation: {str(e)}"
             )

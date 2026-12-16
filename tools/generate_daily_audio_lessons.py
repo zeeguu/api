@@ -170,7 +170,9 @@ def generate_for_user(user, lesson_type, raw_suggestion, timezone_offset):
     signal.signal(signal.SIGALRM, timeout_handler)
     signal.alarm(PER_USER_TIMEOUT_SECONDS)
     try:
-        generator.generate_daily_lesson(
+        # Failures come back as {"error": ...}, not raised: reported as
+        # generated until 16 Dec 2026, e.g. the 9 Dec lesson that never came
+        generated = generator.generate_daily_lesson(
             user=user,
             selected_words=selected_words,
             unscheduled_words=unscheduled_words,
@@ -188,6 +190,8 @@ def generate_for_user(user, lesson_type, raw_suggestion, timezone_offset):
             generation_kind=result["generation_kind"],
         )
         db.session.commit()
+        if generated.get("error"):
+            return f"failed:{generated['error']}"
         return "generated"
     finally:
         signal.alarm(0)
