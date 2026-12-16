@@ -148,6 +148,10 @@ def create_app(testing=False):
 
     db.init_app(app)
 
+    from zeeguu.core.llm_services import ledger
+
+    ledger.use_database(app.config["SQLALCHEMY_DATABASE_URI"])
+
     # Add SQL query listener to catch source_text queries
     from sqlalchemy import event
     from sqlalchemy.engine import Engine
@@ -329,6 +333,10 @@ def create_app_for_scripts():
     from zeeguu.core.model.db import db
 
     db.init_app(app)
+
+    from zeeguu.core.llm_services import ledger
+
+    ledger.use_database(app.config["SQLALCHEMY_DATABASE_URI"])
 
     with app.app_context():
         db.create_all()

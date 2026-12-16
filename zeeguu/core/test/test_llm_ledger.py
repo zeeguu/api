@@ -245,3 +245,38 @@ def test_the_generator_is_looked_up_once_per_process(ledger_db, monkeypatch):
     assert lookups == []
     [stats] = _rows(ledger_db, LLMDailyCallStats)
     assert stats.calls == 2
+
+
+def test_a_call_in_a_worker_thread_is_recorded_through_the_ledgers_own_engine(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    uri = f"sqlite:///{tmp_path / 'ledger.db'}"
+    engine = create_engine(uri)
+    for model in (AIGenerator, LLMFailure, LLMDailyCallStats):
+        model.__table__.create(engine)
+    monkeypatch.setattr(ledger, "RECORDING", True)
+    monkeypatch.setattr(ledger, "_generator_ids", {})
+    monkeypatch.setattr(ledger, "_own_engine", None)
+    monkeypatch.setattr(ledger, "_database_uri", None)
+    ledger.use_database(uri)
+    _claude_answers(monkeypatch)
+
+    # a plain thread: no Flask app context, as in process_in_parallel
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: _ask_claude(), range(3)))
+
+    [stats] = _rows(engine, LLMDailyCallStats)
+    assert stats.calls == 3
+    ledger._own_engine[1].dispose()
+    engine.dispose()
+
+
+def test_a_generator_without_prompt_version_is_unique_too(ledger_db):
+    from sqlalchemy.exc import IntegrityError
+
+    with Session(ledger_db) as session:
+        session.add(AIGenerator("deepseek-chat"))
+        session.commit()
+        session.add(AIGenerator("deepseek-chat"))
+        with pytest.raises(IntegrityError):
+            session.commit()

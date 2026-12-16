@@ -3,7 +3,7 @@ AI Model entity for tracking which AI models were used for various tasks.
 """
 
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Column, Computed, Integer, String, Text, UniqueConstraint
 from zeeguu.core.model.db import db
 from zeeguu.core.llm_services import models
 
@@ -18,14 +18,19 @@ class AIGenerator(db.Model):
     __table_args__ = (
         # Added 2026-12-15 (ADR 054), after one duplicate had crept in: the LLM
         # ledger counts per generator id, and a duplicate splits its counts.
-        # MySQL lets NULLs repeat, so it does not cover prompt_version NULL.
-        UniqueConstraint("model_name", "prompt_version", name="uq_ai_generator_model_prompt"),
+        # On prompt_version_key, not prompt_version: a unique key lets NULLs
+        # repeat, and (model, NULL) is the generator of every unlabeled call.
+        UniqueConstraint("model_name", "prompt_version_key", name="uq_ai_generator_model_prompt"),
         {"mysql_collate": "utf8mb4_unicode_ci"},
     )
 
     id = Column(Integer, primary_key=True)
     model_name = Column(String(100), nullable=False)
     prompt_version = Column(String(255), nullable=True)
+    # prompt_version with NULL as '', for the unique key; MySQL computes it
+    prompt_version_key = Column(
+        String(255), Computed("IFNULL(prompt_version, '')", persisted=True), nullable=False
+    )
     description = Column(Text, nullable=True)
 
     def __init__(self, model_name, prompt_version=None, description=None):
@@ -63,9 +68,9 @@ class AIGenerator(db.Model):
         Returns:
             AIGenerator instance
         """
-        # .first(), not .one() inside a bare except. The unique key does not
-        # cover prompt_version NULL, so duplicates are possible there and .one()
-        # raises on them; the bare except then treated that — and every genuine
+        # .first(), not .one() inside a bare except. Before the unique key,
+        # duplicates were possible and .one() raised on them; the bare except
+        # then treated that — and every genuine
         # database error — as "not found" and answered with another INSERT, on a
         # session that may already be unusable. It is also how the VARCHAR(50)
         # overflow came to surface from inside an exception handler rather than at

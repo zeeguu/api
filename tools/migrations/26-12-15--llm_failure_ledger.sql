@@ -19,8 +19,12 @@ UPDATE meaning SET frequency_model_id = 62 WHERE frequency_model_id = 63;
 UPDATE article SET simplification_ai_generator_id = 62 WHERE simplification_ai_generator_id = 63;
 DELETE FROM ai_generator WHERE id = 63;
 
+-- On a generated column, not on prompt_version: a unique key lets NULLs
+-- repeat, and (model, NULL) is the generator of every unlabeled call.
 ALTER TABLE ai_generator
-    ADD UNIQUE KEY uq_ai_generator_model_prompt (model_name, prompt_version);
+    ADD COLUMN prompt_version_key VARCHAR(255) COLLATE utf8mb4_unicode_ci
+        AS (IFNULL(prompt_version, '')) STORED NOT NULL,
+    ADD UNIQUE KEY uq_ai_generator_model_prompt (model_name, prompt_version_key);
 
 -- 2. One row per failure, never pruned.
 CREATE TABLE llm_failure (

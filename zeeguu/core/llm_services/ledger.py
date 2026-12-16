@@ -15,6 +15,7 @@ if writing fails, the error goes to the log and Sentry, and the request goes
 on. Tests turn recording off (root conftest.py); RECORDING is that switch.
 """
 
+import os
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -260,16 +261,55 @@ def _write(write, model, prompt_version):
         capture_exception(e)
 
 
+# The ledger's own engine: set by the app factories (use_database), built
+# lazily in each process (a forked worker must not share its parent's
+# connections). Its own small pool, not the app's: a request holds one of the
+# app's connections while it waits for the LLM, so writing through that pool
+# could wait for a connection the request itself is keeping busy. And no app
+# context needed, so calls made in worker threads (process_in_parallel) are
+# recorded too.
+_database_uri = None
+_own_engine = None  # (pid, engine)
+
+# A write waits at most this long for a connection, and on MySQL for a row
+# lock: a lock held by the caller's own uncommitted transaction (a generator
+# it has just inserted) would otherwise hold the LLM call for 50 s
+WAIT_SECONDS = 1
+
+
+def use_database(uri):
+    """Record into this database. Called by the app factories."""
+    global _database_uri, _own_engine
+    _database_uri = uri
+    _own_engine = None
+
+
 def _engine():
-    """The app's database; None in a script without the app, which has no
-    database to write to."""
-    import flask
-
-    if not flask.has_app_context():
+    """The ledger's engine in this process; None before use_database (tests,
+    scripts that do not build the app)."""
+    global _own_engine
+    if _database_uri is None:
         return None
-    from zeeguu.core.model.db import db
+    if _own_engine is None or _own_engine[0] != os.getpid():
+        from sqlalchemy import create_engine, event
 
-    return db.engine
+        engine = create_engine(
+            _database_uri,
+            pool_size=1,
+            max_overflow=4,
+            pool_timeout=WAIT_SECONDS,
+            pool_recycle=300,
+            pool_pre_ping=True,
+        )
+        if engine.dialect.name == "mysql":
+            @event.listens_for(engine, "connect")
+            def _short_lock_waits(connection, _record):
+                cursor = connection.cursor()
+                cursor.execute(f"SET SESSION innodb_lock_wait_timeout = {WAIT_SECONDS}")
+                cursor.close()
+
+        _own_engine = (os.getpid(), engine)
+    return _own_engine[1]
 
 
 def _count(tokens) -> int:
