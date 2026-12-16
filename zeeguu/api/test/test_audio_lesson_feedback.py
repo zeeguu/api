@@ -436,3 +436,44 @@ def test_the_settings_need_a_learned_language(logged_in_client):
     db.session.commit()
     response = logged_in_client.client.get(logged_in_client.append_session("/audio_lesson_settings"))
     assert response.status_code == 400
+
+
+def _on(monkeypatch, day):
+    from datetime import date
+    from zeeguu.core.audio_lessons import lesson_tuning
+
+    monkeypatch.setattr(lesson_tuning, "_today", lambda: date(*day))
+
+
+def test_from_21_dec_an_a0_learner_hears_each_new_word_4_times_by_default(logged_in_client, monkeypatch):
+    from zeeguu.core.audio_lessons.lesson_tuning import prompt_values
+
+    _set_level(logged_in_client.email, 0)
+    user = User.find(logged_in_client.email)
+
+    _on(monkeypatch, (2026, 12, 20))
+    assert tuning_for(user, user.learned_language).repetition == 0
+
+    _on(monkeypatch, (2026, 12, 21))
+    tuning = tuning_for(user, user.learned_language)
+    assert tuning.repetition == 1
+    assert prompt_values(tuning, 10)["recalls_to_say"] == 4
+
+
+def test_the_new_a0_default_leaves_a_chosen_or_answered_repetition(logged_in_client, monkeypatch):
+    _set_level(logged_in_client.email, 0)
+    _on(monkeypatch, (2026, 12, 21))
+    lesson = _lesson_for(logged_in_client.email)
+    _say(logged_in_client, lesson, "repetition", "more")  # a step from the new default: 5 times again
+    user = User.find(logged_in_client.email)
+    assert tuning_for(user, user.learned_language).repetition == 0
+
+    logged_in_client.post("/save_user_preferences", data={"audio_lesson_repetition": "2"})
+    assert tuning_for(user, user.learned_language).repetition == -2
+
+
+def test_the_new_a0_default_leaves_lessons_above_a0(logged_in_client, monkeypatch):
+    _set_level(logged_in_client.email, 3)
+    _on(monkeypatch, (2026, 12, 21))
+    user = User.find(logged_in_client.email)
+    assert tuning_for(user, user.learned_language).repetition == 0

@@ -26,6 +26,7 @@ situation of the lesson goes (exchanges_for).
 """
 
 from dataclasses import asdict, dataclass, replace
+from datetime import date
 
 from zeeguu.core.model.audio_lesson_feedback import AudioLessonFeedback
 
@@ -68,7 +69,8 @@ def tuning_for(user, language) -> LessonTuning:
     who never gave one."""
     from zeeguu.core.model.user_preference import UserPreference
 
-    tuning = tuning_from(AudioLessonFeedback.history(user, language.id))
+    history = AudioLessonFeedback.history(user, language.id)
+    tuning = tuning_from(history)
     chosen = UserPreference.get_audio_lesson_answer_time(user)
     if chosen is not None:
         tuning = replace(tuning, pace=-chosen)
@@ -76,7 +78,28 @@ def tuning_for(user, language) -> LessonTuning:
     chosen = UserPreference.get_audio_lesson_repetition(user)
     if chosen is not None:
         tuning = replace(tuning, repetition=-chosen)
+    elif not _answered_repetition(history) and _today() >= A0_DEFAULT_REPETITION_FROM and learner_is_a0(user):
+        tuning = replace(tuning, repetition=A0_DEFAULT_REPETITION)
     return tuning
+
+
+# The default repetition of A0 lessons, for a learner who never chose one nor
+# answered about it: each new word comes back 4 times, not 5 (level 0, the
+# original prompt's number, kept when repetition became a setting). Every A0
+# learner who spoke about repetition found it too much (Nov-Dec 2026: "tak"
+# and "hej" too often; 10 minutes on three words too long), none too little.
+# From 21 Dec 2026, so that the Danish challenge's cohort 3 (until 20 Dec)
+# keeps the lessons it started with.
+A0_DEFAULT_REPETITION = 1
+A0_DEFAULT_REPETITION_FROM = date(2026, 12, 21)
+
+
+def _today() -> date:
+    return date.today()
+
+
+def _answered_repetition(history) -> bool:
+    return any(row.aspect == "repetition" and ASPECTS["repetition"].get(row.value) for row in history)
 
 
 # The time to answer the learner can choose: minus the pace level, so that
