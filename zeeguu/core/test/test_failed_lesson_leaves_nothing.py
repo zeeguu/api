@@ -81,3 +81,29 @@ class FailedLessonLeavesNothingTest(ModelTestMixIn, TestCase):
             result = self._generate(selected_words=words, unscheduled_words=[])
 
         self._assert_nothing_left_but_the_error(result)
+
+    def test_a_failed_build_schedules_none_of_its_words(self):
+        from zeeguu.core.word_scheduling.basicSR.basicSR import BasicSRSchedule
+
+        word = UserWordRule(
+            self.user,
+            MeaningRule(
+                PhraseRule(language=self.user.learned_language).phrase,
+                PhraseRule(language=self.user.native_language).phrase,
+            ).meaning,
+        ).user_word
+        word.fit_for_study = True
+        db.session.commit()
+        self.generator._lesson_builder = MagicMock(
+            build_daily_lesson=MagicMock(side_effect=Exception("TTS down"))
+        )
+
+        with patch.object(
+            self.generator, "generate_audio_lesson_meaning", return_value=MagicMock()
+        ), patch.object(self.generator, "_say_at_learners_pace"), patch.object(
+            daily_lesson_generator.DailyAudioLesson, "add_meaning_segment"
+        ):
+            result = self._generate(selected_words=[word], unscheduled_words=[word])
+
+        self._assert_nothing_left_but_the_error(result)
+        assert BasicSRSchedule.find_by_user_word(word) is None

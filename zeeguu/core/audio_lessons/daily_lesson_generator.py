@@ -838,17 +838,6 @@ class DailyLessonGenerator:
                         sequence_order=len(taught),
                     )
 
-                # Words not yet scheduled are scheduled once the lesson teaches
-                # them, and only then: a spare left unused stays as it was. The
-                # word selector already checked there is room in the schedule.
-                unscheduled_ids = {w.id for w in unscheduled_words}
-                for user_word in taught:
-                    if user_word.id in unscheduled_ids:
-                        FourLevelsPerWord.find_or_create(db.session, user_word)
-                        log(
-                            f"[generate_daily_lesson] Scheduled unscheduled word: {user_word.meaning.origin.content}"
-                        )
-
                 # Not for an A0 learner: their settings count in A0 steps,
                 # which word lessons (written at A1) do not have, so these
                 # play as they are (lesson_feedback._level_said_at)
@@ -884,6 +873,20 @@ class DailyLessonGenerator:
             # In the lesson's transaction: a failed generation is not logged
             db.session.flush()
             lesson_regeneration.log_generation(user, daily_lesson, generation_kind)
+
+            # Words not yet scheduled are scheduled once the lesson teaches
+            # them, and only then: a spare left unused stays as it was. The
+            # word selector already checked there is room in the schedule.
+            # Last, once the lesson is built: find_or_create commits by
+            # itself, so a schedule made before a failed build outlived the
+            # lesson, and the learner practiced a word no lesson taught.
+            unscheduled_ids = {w.id for w in unscheduled_words}
+            for user_word in taught:
+                if user_word.id in unscheduled_ids:
+                    FourLevelsPerWord.find_or_create(db.session, user_word)
+                    log(
+                        f"[generate_daily_lesson] Scheduled unscheduled word: {user_word.meaning.origin.content}"
+                    )
 
             # Mark progress as done
             if progress:
