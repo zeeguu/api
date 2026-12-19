@@ -89,3 +89,25 @@ def test_old_form_does_not_let_a_prefix_in(raw_client):
     user = LoggedInClient(raw_client, email="i@mir.lu", password="secret+1&x")
 
     assert _change(user, current="secret 1").status_code == 400
+
+
+def test_the_owner_is_told_by_email(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        "zeeguu.core.emailer.password_reset.send_password_changed_notice", sent.append
+    )
+
+    _change(client)
+
+    assert sent == [client.email]
+
+
+def test_no_mail_when_the_change_is_refused(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        "zeeguu.core.emailer.password_reset.send_password_changed_notice", sent.append
+    )
+
+    _change(client, current="nope")
+
+    assert sent == []

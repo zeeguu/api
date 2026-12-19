@@ -549,6 +549,10 @@ def change_password():
     end_other_sessions(user, keep_session_uuid=flask.g.session_uuid)
     db_session.commit()
     log(f"PASSWORD CHANGED: user_id={user.id}")
+
+    from zeeguu.core.emailer.password_reset import send_password_changed_notice
+
+    send_password_changed_notice(user.email)
     return "OK"
 
 
