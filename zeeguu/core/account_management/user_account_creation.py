@@ -106,6 +106,8 @@ def create_account(
     cohort_name = ""
     if password is None or len(password) < 4:
         raise Exception("Password should be at least 4 characters long")
+    if len(password.encode("utf-8")) > User.MAX_PASSWORD_BYTES:
+        raise Exception("Password is too long")
 
     if not valid_invite_code(invite_code):
         raise Exception("Invitation code is not recognized. Please contact us.")
@@ -211,6 +213,8 @@ def create_basic_account(
     cohort_name = ""
     if password is None or len(password) < 4:
         raise Exception("Password should be at least 4 characters long")
+    if len(password.encode("utf-8")) > User.MAX_PASSWORD_BYTES:
+        raise Exception("Password is too long")
 
     if not valid_invite_code(invite_code):
         raise Exception("Invitation code is not recognized. Please contact us.")

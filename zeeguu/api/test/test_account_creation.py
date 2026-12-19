@@ -125,6 +125,31 @@ def test_reset_password_returns_400_invalid_code(client):
     assert rv.status_code == 400
 
 
+# bcrypt takes at most 72 bytes; 40 Greek letters are 80. Over that used to be
+# a 500 on reset and bcrypt's own wording at signup.
+TOO_LONG = "α" * 40
+
+
+def test_reset_password_refuses_a_too_long_password_with_a_400(client):
+    _create_test_user(client)
+    code = UniqueCode(TEST_EMAIL, UniqueCode.RESET)
+    db.session.add(code)
+    db.session.commit()
+
+    rv = client.post("/reset_password/" + TEST_EMAIL, data=dict(code=code.code, password=TOO_LONG))
+
+    assert rv.status_code == 400
+    assert json.loads(rv.data)["message"] == "Password is too long"
+    assert client.post("/session/" + TEST_EMAIL, data=dict(password=TEST_PASS)).status_code == 200
+
+
+def test_create_user_refuses_a_too_long_password_in_words(client):
+    form_data = dict(username="gigi", password=TOO_LONG)
+    response = client.post("/add_user/i@i.la", data=form_data)
+    assert response.status_code == 400
+    assert json.loads(response.data)["message"] == "Password is too long"
+
+
 def _create_test_user(client):
     test_user_data = dict(password=TEST_PASS, username=TEST_USER)
 

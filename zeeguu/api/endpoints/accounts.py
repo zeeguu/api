@@ -606,6 +606,9 @@ def reset_password(email):
     if password_is_too_short(submitted_pass):
         log(f"PASSWORD RESET FAILED: email='{email}' - Password too short")
         return bad_request("Password is too short")
+    if password_is_too_long(submitted_pass):
+        log(f"PASSWORD RESET FAILED: email='{email}' - Password too long")
+        return bad_request("Password is too long")
 
     log(f"PASSWORD RESET: email='{email}', user_id={user.id} - Updating password")
     user.update_password(submitted_pass)
@@ -659,9 +662,9 @@ def password_is_too_short(password):
 
 
 def password_is_too_long(password):
-    # bcrypt refuses more than 72 bytes (ValueError in hashpw), so a long
-    # passphrase or a non-Latin one would be a 500 instead of a message.
-    return len(password.encode("utf-8")) > 72
+    # Checked before update_password would refuse it, so the request is
+    # refused before it changes anything else.
+    return len(password.encode("utf-8")) > User.MAX_PASSWORD_BYTES
 
 
 def delete_all_codes_for_email(email):

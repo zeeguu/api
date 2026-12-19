@@ -824,6 +824,8 @@ class User(db.Model):
 
         return username
 
+    MAX_PASSWORD_BYTES = 72  # bcrypt's limit
+
     def update_password(self, password: str):
         """
         Update the user's password using bcrypt (secure, modern algorithm).
@@ -836,6 +838,11 @@ class User(db.Model):
         log(
             f"UPDATE_PASSWORD: user_id={self.id}, email='{self.email}' - Generating bcrypt password hash"
         )
+
+        # bcrypt refuses more than 72 bytes; say so in words a person can act
+        # on (signup and the upgrade show this message as their 400).
+        if len(password.encode("utf-8")) > self.MAX_PASSWORD_BYTES:
+            raise ValueError("Password is too long")
 
         # Use bcrypt for secure password hashing (includes salt in the hash)
         self.password = password_hash_bcrypt(password)
