@@ -31,7 +31,6 @@ from dataclasses import dataclass
 from typing import List, Optional
 
 from zeeguu.core.llm_services import ledger, models
-from zeeguu.core.llm_services.ledger_labels import CallOutcome
 
 # Models on which `thinking: {"type": "between_tools"}` is the way to turn
 # thinking off. Any other model rejects the value, so only send it to these.
@@ -140,7 +139,16 @@ def claude_chat(
     if stop:
         options["stop_sequences"] = stop
 
-    with ledger.provider_call(model, _outcome_of_error) as call:
+    import anthropic
+
+    with ledger.provider_call(
+        model,
+        # The SDK retries timeouts `max_retries` times on its own: a timeout
+        # here is its last one, and the call is counted once
+        timeouts=(anthropic.APITimeoutError,),
+        # APIConnectionError: never reached, or the connection dropped
+        provider_errors=(anthropic.APIStatusError, anthropic.APIConnectionError),
+    ) as call:
         response = _client(api_key, timeout, max_retries).messages.create(
             model=model,
             **options,
@@ -153,20 +161,6 @@ def claude_chat(
         stop_reason=response.stop_reason,
         stop_sequence=getattr(response, "stop_sequence", None),
     )
-
-
-def _outcome_of_error(e: Exception):
-    """How a failed call counts in the ledger; None when it is not the
-    provider's doing. A timeout is the SDK's last one: it retries timeouts
-    `max_retries` times on its own, and the ledger counts the call once."""
-    import anthropic
-
-    if isinstance(e, anthropic.APITimeoutError):
-        return CallOutcome.TIMED_OUT
-    # APIConnectionError: never reached, or the connection dropped
-    if isinstance(e, (anthropic.APIStatusError, anthropic.APIConnectionError)):
-        return CallOutcome.PROVIDER_ERROR
-    return None
 
 
 def _tokens(usage):

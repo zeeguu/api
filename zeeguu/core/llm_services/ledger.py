@@ -1,7 +1,7 @@
 """
 Records LLM calls and failures in the ledger (docs ADR 054).
 
-- `provider_call(model, classify)`: wraps one provider request in
+- `provider_call(model, timeouts=..., provider_errors=...)`: wraps one provider request in
   claude_client.claude_chat and deepseek_client.deepseek_chat. Counts it in
   llm_daily_call_stats, and writes an llm_failure row when it timed out or
   the provider failed.
@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Optional
 
 from zeeguu.core.llm_services.ledger_labels import (
     CallOutcome,
@@ -83,22 +83,32 @@ class _Call:
 
 
 @contextmanager
-def provider_call(model: str, classify: Callable[[Exception], Optional[CallOutcome]]):
+def provider_call(model: str, *, timeouts: tuple, provider_errors: tuple):
     """
     Wrap one provider request. Inside, call `call.answered(input, output)`
-    with the tokens the provider reported. An exception is classified by
-    `classify` (TIMED_OUT, PROVIDER_ERROR, or None for one that is not the
-    provider's, e.g. a bug of ours, which is not counted) and re-raised.
+    with the tokens the provider reported. An exception is re-raised, and
+    counted if it is one of `timeouts` or `provider_errors`, the exception
+    types of the provider's client; any other (a bug of ours) is not.
     """
     call = _Call()
     try:
         yield call
     except Exception as e:
-        outcome = classify(e)
+        outcome = _outcome_of(e, timeouts, provider_errors)
         if outcome is not None:
             record_call(model, outcome, detail=_describe(e))
         raise
     record_call(model, CallOutcome.ANSWERED, call.input_tokens, call.output_tokens)
+
+
+def _outcome_of(e, timeouts, provider_errors) -> Optional[CallOutcome]:
+    # Timeouts first: a client's timeout is often a subclass of its
+    # connection error (anthropic.APITimeoutError is)
+    if isinstance(e, timeouts):
+        return CallOutcome.TIMED_OUT
+    if isinstance(e, provider_errors):
+        return CallOutcome.PROVIDER_ERROR
+    return None
 
 
 def record_call(

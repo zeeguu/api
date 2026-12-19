@@ -16,7 +16,6 @@ from typing import List, Optional
 import requests
 
 from zeeguu.core.llm_services import ledger, models
-from zeeguu.core.llm_services.ledger_labels import CallOutcome
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 
@@ -77,7 +76,19 @@ def deepseek_chat(
     if json_output:
         payload["response_format"] = {"type": "json_object"}
 
-    with ledger.provider_call(model, _outcome_of_error) as call:
+    with ledger.provider_call(
+        model,
+        # Our deadline: connect, or _read_body's
+        timeouts=(requests.exceptions.Timeout,),
+        # RequestException: never reached, or the connection dropped;
+        # JSONDecodeError (a ValueError): a body that is not JSON
+        provider_errors=(
+            DeepSeekAPIError,
+            DeepSeekEmptyReply,
+            requests.exceptions.RequestException,
+            json.JSONDecodeError,
+        ),
+    ) as call:
         deadline = time.monotonic() + timeout
         response = requests.post(
             f"{base_url}/chat/completions",
@@ -105,18 +116,6 @@ def deepseek_chat(
         text=choice["message"]["content"] or "",
         finish_reason=choice.get("finish_reason"),
     )
-
-
-def _outcome_of_error(e: Exception):
-    """How a failed call counts in the ledger; None when it is not DeepSeek's
-    doing. A Timeout is our deadline (connect, or _read_body's)."""
-    if isinstance(e, requests.exceptions.Timeout):
-        return CallOutcome.TIMED_OUT
-    # RequestException: never reached, or the connection dropped;
-    # JSONDecodeError (a ValueError): a body that is not JSON
-    if isinstance(e, (DeepSeekAPIError, DeepSeekEmptyReply, requests.exceptions.RequestException, json.JSONDecodeError)):
-        return CallOutcome.PROVIDER_ERROR
-    return None
 
 
 def _read_body(response, deadline: float, timeout: int) -> bytes:
