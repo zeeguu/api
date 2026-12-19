@@ -646,8 +646,8 @@ def assess_summarize_and_classify(
 def save_assessment(session, article: Article, result: dict) -> list:
     """
     Write an ``assess_and_summarize`` result onto its article: CEFR level, type,
-    summary and the per-level preview summaries. Returns the LLM classifications
-    (disturbing, local / international news) for the caller to save.
+    summary, news scope and the per-level preview summaries. Returns the LLM
+    classifications for the caller to save.
 
     Separate from the LLM call so the crawler can ask the LLM before it creates
     the article, and create nothing at all for what the LLM rejects.
@@ -671,22 +671,27 @@ def save_assessment(session, article: Article, result: dict) -> list:
         result.get("level_titles", {}),
     )
 
+    if result.get("news_scope"):
+        _save_news_scope(session, article, result["news_scope"])
+
     classifications = []
     if result["is_disturbing"]:
         classifications.append(("DISTURBING", "LLM"))
-    # National is the default and gets no label: the feed only treats local and
-    # international stories differently, and an article without a scope (crawled
-    # before the field, or the LLM skipped it) should rank like a national one.
-    scope_label = NEWS_SCOPE_CLASSIFICATIONS.get(result.get("news_scope"))
-    if scope_label:
-        classifications.append((scope_label, "LLM"))
     return classifications
 
 
-NEWS_SCOPE_CLASSIFICATIONS = {
-    "local": "LOCAL_NEWS",
-    "international": "INTERNATIONAL_NEWS",
-}
+def _save_news_scope(session, article, scope):
+    # Only ranking depends on the scope, so failing to save it must not fail the
+    # assessment: the crawler would then mark the article broken.
+    from sentry_sdk import capture_exception
+    from zeeguu.core.model.article_news_scope import ArticleNewsScope
+
+    try:
+        ArticleNewsScope.set(session, article, scope)
+    except Exception as e:
+        session.rollback()
+        log(f"  Could not save news scope '{scope}' for article {article.id}: {e}")
+        capture_exception(e)
 
 
 # Prompt-version tag so the first-class AIGenerator entity records which prompt

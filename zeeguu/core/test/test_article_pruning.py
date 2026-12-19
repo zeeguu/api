@@ -29,6 +29,7 @@ CASCADE_OWNED_COLUMNS = {
     ("article_cefr_assessment", "article_id"),
     ("article_classification", "article_id"),
     ("article_fragment", "article_id"),
+    ("article_news_scope", "article_id"),
     ("article_public_code", "article_id"),
     ("article_tokenization_cache", "article_id"),
     ("article_topic_map", "article_id"),

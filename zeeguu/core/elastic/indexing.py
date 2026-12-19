@@ -4,6 +4,7 @@ from zeeguu.core.model import UrlKeyword, Topic
 from zeeguu.core.model.article_url_keyword_map import ArticleUrlKeywordMap
 from zeeguu.core.model.article_topic_map import TopicOriginType, ArticleTopicMap
 from zeeguu.core.model.article_classification import ArticleClassification, ClassificationType
+from zeeguu.core.model.article_news_scope import ArticleNewsScope
 
 from elasticsearch import Elasticsearch
 from zeeguu.core.elastic.settings import ES_CONN_STRING, ES_ZINDEX
@@ -147,14 +148,9 @@ def document_from_article(article, session, current_doc=None):
         embedding_generation_required = current_doc["content"] != article.get_content()
 
     # Check if article has disturbing content classification
-    classifications = ArticleClassification.get_classifications(article)
-    is_disturbing = ClassificationType.DISTURBING in classifications
-    if ClassificationType.LOCAL_NEWS in classifications:
-        news_scope = "local"
-    elif ClassificationType.INTERNATIONAL_NEWS in classifications:
-        news_scope = "international"
-    else:
-        news_scope = None  # national, or crawled before the scope existed
+    is_disturbing = ArticleClassification.has_classification(
+        article, ClassificationType.DISTURBING
+    )
 
     # Compute available CEFR levels (original + simplified versions)
     # Only original articles should be indexed; simplified versions share semantics
@@ -202,9 +198,9 @@ def document_from_article(article, session, current_doc=None):
         # 'news' or 'general' (the crawler's LLM label, set before indexing).
         # The News feed leaves out 'general'; those are the Evergreen tab's.
         "article_type": article.article_type,
-        # 'local' or 'international' (crawl-time LLM label); absent = national.
-        # The News feed ranks local stories lower.
-        "news_scope": news_scope,
+        # 'local', 'national' or 'international' (crawl-time LLM label), None if
+        # not assessed. The News feed ranks local stories lower.
+        "news_scope": ArticleNewsScope.of(article),
     }
     if not embedding_generation_required and current_doc is not None:
         doc["sem_vec"] = list(current_doc["sem_vec"])

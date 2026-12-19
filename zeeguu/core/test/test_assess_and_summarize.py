@@ -282,7 +282,7 @@ class AssessAndSummarizeNewsScopeTest(TestCase):
         self.assertIsNone(self._run("NEWS_SCOPE: REGIONAL")["news_scope"])
         self.assertIsNone(self._run("")["news_scope"])
 
-    def _classifications_for(self, news_scope):
+    def _save(self, news_scope, set_scope=None):
         result = {
             "original_cefr_level": "B1",
             "article_type": "news",
@@ -290,16 +290,24 @@ class AssessAndSummarizeNewsScopeTest(TestCase):
             "original_summary": "",
             "is_disturbing": False,
         }
-        with patch.object(sac, "_store_level_summaries"):
-            return sac.save_assessment(MagicMock(), MagicMock(), result)
+        with patch.object(sac, "_store_level_summaries"), patch(
+            "zeeguu.core.model.article_news_scope.ArticleNewsScope.set",
+            side_effect=set_scope,
+        ) as saved:
+            classifications = sac.save_assessment(MagicMock(), MagicMock(), result)
+        return classifications, saved
 
-    def test_local_and_international_become_labels(self):
-        self.assertEqual(self._classifications_for("local"), [("LOCAL_NEWS", "LLM")])
-        self.assertEqual(
-            self._classifications_for("international"),
-            [("INTERNATIONAL_NEWS", "LLM")],
-        )
+    def test_scope_is_saved_and_is_not_a_classification(self):
+        classifications, saved = self._save("local")
+        self.assertEqual(classifications, [])
+        self.assertEqual(saved.call_args.args[2], "local")
 
-    def test_national_and_unknown_get_no_label(self):
-        self.assertEqual(self._classifications_for("national"), [])
-        self.assertEqual(self._classifications_for(None), [])
+    def test_no_scope_saves_nothing(self):
+        _, saved = self._save(None)
+        saved.assert_not_called()
+
+    def test_failing_to_save_the_scope_does_not_fail_the_assessment(self):
+        # The crawler marks an article broken when save_assessment raises; a
+        # ranking hint is not worth losing the article over.
+        classifications, _ = self._save("local", set_scope=Exception("no table"))
+        self.assertEqual(classifications, [])
