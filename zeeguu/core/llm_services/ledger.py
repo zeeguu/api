@@ -254,7 +254,7 @@ def _write(write, model, prompt_version):
     if not RECORDING:
         return
     try:
-        engine = _engine()
+        engine = _ledger_engine()
         if engine is None:
             return
         from zeeguu.core.database.side_session import side_session
@@ -293,7 +293,7 @@ def use_database(uri):
     _own_engine = None
 
 
-def _engine():
+def _ledger_engine():
     """The ledger's engine in this process; None before use_database (tests,
     scripts that do not build the app)."""
     global _own_engine
