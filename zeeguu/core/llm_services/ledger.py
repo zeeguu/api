@@ -257,7 +257,7 @@ def _write(write, model, prompt_version):
         engine = _engine()
         if engine is None:
             return
-        from zeeguu.core.model.side_session import side_session
+        from zeeguu.core.database.side_session import side_session
 
         with side_session(engine) as session:
             generator_id = write(session)

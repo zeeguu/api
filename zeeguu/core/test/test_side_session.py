@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import Column, Integer, String, create_engine, select
 from sqlalchemy.orm import declarative_base
 
-from zeeguu.core.model.side_session import side_session
+from zeeguu.core.database.side_session import side_session
 
 Base = declarative_base()
 

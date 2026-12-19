@@ -5,7 +5,7 @@ from unittest import TestCase
 from zeeguu.core.model import db
 from zeeguu.core.model.domain_name import DomainName
 from zeeguu.core.test.model_test_mixin import ModelTestMixIn
-from zeeguu.core.util.parallel import process_in_parallel
+from zeeguu.core.database.parallel import process_in_parallel
 
 
 class ProcessInParallelTest(ModelTestMixIn, TestCase):

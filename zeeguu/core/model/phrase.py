@@ -121,7 +121,7 @@ class Phrase(db.Model):
     def _persist_rank_in_separate_session(self, rank):
         """Persist rank in an isolated session to avoid deadlocks. A failure
         is logged, not raised: the rank is computed again next time."""
-        from zeeguu.core.model.side_session import side_session
+        from zeeguu.core.database.side_session import side_session
 
         try:
             with side_session() as session:

@@ -56,7 +56,7 @@ from zeeguu.core.model.audio_lesson_dialogue import AudioLessonDialogue
 from zeeguu.core.model.audio_lesson_feedback import AudioLessonFeedback
 from zeeguu.core.model.audio_lesson_refusal import AudioLessonRefusal
 from zeeguu.core.model.daily_lesson_generation_log import DailyLessonGenerationLog
-from zeeguu.core.model.side_session import side_session
+from zeeguu.core.database.side_session import side_session
 from zeeguu.core.model.user_language import UserLanguage
 from zeeguu.core.model.user_preference import UserPreference
 from zeeguu.core.word_scheduling.basicSR.four_levels_per_word import FourLevelsPerWord

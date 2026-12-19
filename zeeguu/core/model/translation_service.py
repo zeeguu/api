@@ -59,7 +59,7 @@ class TranslationService(db.Model):
         if found:
             return found
 
-        from zeeguu.core.model.side_session import side_session
+        from zeeguu.core.database.side_session import side_session
 
         try:
             with side_session(session.get_bind()) as own:
