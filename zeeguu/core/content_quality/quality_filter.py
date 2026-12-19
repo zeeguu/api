@@ -18,6 +18,8 @@ HTML_READ_MORE_PATTERNS = [
     # teaser got through (api#1064). Not "Allerede abonnent?" here: OLFI shows
     # it on free pages too.
     "Bliv abonnent nu",
+    # SvD: the "Redan prenumerant?" box under a teaser; not on its free pages.
+    "Logga in för att läsa vidare",
 ]
 
 PLAIN_TEXT_PAYWALL_PATTERNS = [

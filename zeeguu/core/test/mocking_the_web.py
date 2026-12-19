@@ -21,6 +21,10 @@ URL_POLITIKEN_TEASER_GNAGS = "https://politiken.dk/kultur/film_og_tv/art11059452
 
 URL_POLITIKEN_FREE_BOB_DYLAN = "https://politiken.dk/kultur/art11048249/Bob-Dylan-bes%C3%B8ger-landsmanden-pave-Leo"
 
+URL_SVD_TEASER_TIKTOKARNA = "https://www.svd.se/a/rMe3wK/tiktokarna-pa-drottninggatan-del-5-vem-ar-vem"
+
+URL_SVD_FREE_DAMMAR = "https://www.svd.se/a/Xo66Kn/ingen-vet-hur-manga-dammar-som-har-rivits-skriver-debattorer"
+
 URL_NEWSCIENTIST_FISH = "https://www.newscientist.com/article/2164774-in-30-years-asian-pacific-fish-will-be-gone-and-then-were-next/"
 
 URL_PROPUBLICA_INVESTING = "https://www.propublica.org/article/warren-buffett-recommends-investing-in-index-funds-but-many-of-his-employees-do-not-have-that-option"
@@ -74,6 +78,8 @@ URLS_TO_MOCK = {
     URL_NEWSCIENTIST_FISH: "newscientist_fish.html",
     URL_POLITIKEN_TEASER_GNAGS: "politiken_teaser_gnags.html",
     URL_POLITIKEN_FREE_BOB_DYLAN: "politiken_free_bob_dylan.html",
+    URL_SVD_TEASER_TIKTOKARNA: "svd_teaser_tiktokarna.html",
+    URL_SVD_FREE_DAMMAR: "svd_free_dammar.html",
     URL_ONION_US_MILITARY: "onion_us_military.html",
     URL_PROPUBLICA_INVESTING: "propublica_investing.html",
     URL_SPIEGEL_RSS: "spiegel.rss",

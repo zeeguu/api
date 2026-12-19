@@ -58,6 +58,22 @@ class TestRetrieveAndCompute(ModelTestMixIn):
 
         assert sufficient_quality_html(art.html)[0]
 
+    def test_svd_teaser(self):
+        art = newspaper.Article(URL_SVD_TEASER_TIKTOKARNA)
+        art.download()
+        art.parse()
+
+        is_quality, _, code = sufficient_quality(art)
+        assert not is_quality
+        assert code == LowQualityTypes.HTML_PATTERN
+
+    def test_svd_free_article_passes_html_check(self):
+        art = newspaper.Article(URL_SVD_FREE_DAMMAR)
+        art.download()
+        art.parse()
+
+        assert sufficient_quality_html(art.html)[0]
+
     def test_fragment_removal(self):
         art = newspaper.Article(URL_ONION_US_MILITARY)
         art.download()
