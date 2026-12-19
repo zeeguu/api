@@ -542,6 +542,8 @@ def change_password():
         return bad_request("Wrong password")
     if password_is_too_short(new_password):
         return bad_request("Password is too short")
+    if password_is_too_long(new_password):
+        return bad_request("Password is too long")
 
     user.update_password(new_password)
     end_other_sessions(user, keep_session_uuid=flask.g.session_uuid)
@@ -654,6 +656,12 @@ def submitted_code_is_wrong(submitted_code, db_code):
 
 def password_is_too_short(password):
     return len(password) < 4
+
+
+def password_is_too_long(password):
+    # bcrypt refuses more than 72 bytes (ValueError in hashpw), so a long
+    # passphrase or a non-Latin one would be a 500 instead of a message.
+    return len(password.encode("utf-8")) > 72
 
 
 def delete_all_codes_for_email(email):

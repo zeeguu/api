@@ -52,6 +52,12 @@ def test_too_short_new_password_is_refused(client):
     assert User.authorize(client.email, PASSWORD) is not None
 
 
+def test_too_long_new_password_is_refused_not_a_500(client):
+    # bcrypt takes at most 72 bytes; 40 Greek letters are 80.
+    assert _change(client, new="α" * 40).status_code == 400
+    assert User.authorize(client.email, PASSWORD) is not None
+
+
 def test_other_sessions_end_and_this_one_stays(client):
     other = _other_session(client)
     assert _is_valid(client, other)  # now in the session cache too
