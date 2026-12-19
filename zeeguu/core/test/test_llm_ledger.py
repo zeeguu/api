@@ -5,7 +5,7 @@ import re
 from types import SimpleNamespace
 
 import anthropic
-import httpx
+import httpx2
 import pytest
 import requests
 from sqlalchemy import create_engine, select
@@ -84,7 +84,7 @@ def _deepseek_answers(**response):
     get_mock().register_uri("POST", re.compile(rf"^{re.escape(DEEPSEEK)}/"), **response)
 
 
-_REQUEST = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+_REQUEST = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
 
 
 def test_an_answered_call_is_counted_with_its_tokens_under_its_task(ledger_db, monkeypatch):
@@ -129,7 +129,7 @@ def test_a_timeout_is_counted_and_kept_and_still_raised(ledger_db, monkeypatch):
 
 def test_a_provider_error_keeps_its_status(ledger_db, monkeypatch):
     overloaded = anthropic.APIStatusError(
-        "Overloaded", response=httpx.Response(529, request=_REQUEST), body=None
+        "Overloaded", response=httpx2.Response(529, request=_REQUEST), body=None
     )
     _claude_answers(monkeypatch, error=overloaded)
 
