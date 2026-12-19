@@ -239,9 +239,10 @@ class UserPreference(db.Model):
         is saved, else from the families. Unset families mean all of them, as
         in the web.
 
-        A0 is per language: A0 sessions are listening only, whatever the
-        practice style (web: assignBookmarksToA0Exercises gives every word
-        Listen_L2W_choose_L1W), so no production answer ever comes. A learner
+        A0 is per language: A0 sessions ignore the practice style and never
+        ask to produce a word (web: buildA0ExerciseSession -- listen, then
+        read or match, then type the meaning), so no production answer ever
+        comes. A learner
         at A0 in Danish and B2 in French still produces French words.
 
         level: the learner's level in `language` (User.level, None for no

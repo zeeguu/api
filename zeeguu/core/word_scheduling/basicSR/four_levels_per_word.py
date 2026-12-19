@@ -52,8 +52,8 @@ class FourLevelsPerWord(BasicSRSchedule):
         waits for production exercises that do not come. That is a word only
         to understand (word_direction.py), and every word of a learner who
         practices recognition only (UserPreference.practices_production: their
-        practice style, or A0 in the word's language, whose sessions are
-        listening only).
+        practice style, or A0 in the word's language, whose sessions never ask
+        to produce a word).
 
         learner_level: the learner's level in the word's language
         (User.level, None for no level), for a caller that already has it.
