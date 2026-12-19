@@ -99,6 +99,19 @@ def _fail_on_network_access():
 
 
 @pytest.fixture(autouse=True)
+def _no_llm_ledger():
+    """The LLM ledger writes in a session of its own. On the tests' in-memory
+    SQLite that would share the test's connection and commit its work, so it
+    records nothing in tests; test_llm_ledger.py turns it on, on a database
+    of its own."""
+    from zeeguu.core.llm_services import ledger
+
+    ledger.RECORDING = False
+    yield
+    ledger.RECORDING = False
+
+
+@pytest.fixture(autouse=True)
 def _fresh_claude_clients():
     """claude_client caches one Anthropic client per (key, timeout, retries).
     A test that fakes anthropic.Anthropic must not get a client cached by an

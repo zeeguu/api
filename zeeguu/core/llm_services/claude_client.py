@@ -30,7 +30,7 @@ import functools
 from dataclasses import dataclass
 from typing import List, Optional
 
-from zeeguu.core.llm_services import models
+from zeeguu.core.llm_services import ledger, models
 
 # Models on which `thinking: {"type": "between_tools"}` is the way to turn
 # thinking off. Any other model rejects the value, so only send it to these.
@@ -121,7 +121,8 @@ def claude_chat(
     billed apart. `temperature` reaches only the models that still take it
     (sampling_options). With `schema`, the reply is JSON matching it.
 
-    Raises the SDK's typed errors as they come.
+    Raises the SDK's typed errors as they come. Every call is counted in the
+    LLM ledger (ledger.provider_call), with the task its caller labeled.
     """
     options = request_options(model)
     if temperature is not None:
@@ -138,14 +139,42 @@ def claude_chat(
     if stop:
         options["stop_sequences"] = stop
 
-    response = _client(api_key, timeout, max_retries).messages.create(
-        model=model,
-        **options,
-        max_tokens=max_tokens_for(model, models.output_tokens(model, max_tokens)),
-        messages=messages,
-    )
+    import anthropic
+
+    with ledger.provider_call(
+        model,
+        # The SDK retries timeouts `max_retries` times on its own: a timeout
+        # here is its last one, and the call is counted once
+        timeouts=(anthropic.APITimeoutError,),
+        # APIConnectionError: never reached, or the connection dropped
+        provider_errors=(anthropic.APIStatusError, anthropic.APIConnectionError),
+    ) as call:
+        response = _client(api_key, timeout, max_retries).messages.create(
+            model=model,
+            **options,
+            max_tokens=max_tokens_for(model, models.output_tokens(model, max_tokens)),
+            messages=messages,
+        )
+        call.answered(*_tokens(getattr(response, "usage", None)))
     return ClaudeReply(
         text=response_text(response),
         stop_reason=response.stop_reason,
         stop_sequence=getattr(response, "stop_sequence", None),
     )
+
+
+def _tokens(usage):
+    """(input, output) tokens of a reply. Input counts the cached prompt
+    tokens too (read or written), as DeepSeek's prompt_tokens does."""
+    if usage is None:
+        return 0, 0
+    input_tokens = sum(
+        n
+        for n in (
+            getattr(usage, "input_tokens", 0),
+            getattr(usage, "cache_creation_input_tokens", 0),
+            getattr(usage, "cache_read_input_tokens", 0),
+        )
+        if isinstance(n, int)
+    )
+    return input_tokens, getattr(usage, "output_tokens", 0)
