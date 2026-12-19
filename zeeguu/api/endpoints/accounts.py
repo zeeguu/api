@@ -440,7 +440,7 @@ def _email_change_error(user, new_email, password):
         return "Invalid email format"
     if new_email == user.email:
         return "That is already your email address"
-    if User.authorize(user.email, password) is None:
+    if authorize_as_typed_or_as_old_clients_sent(user.email, password) is None:
         return "Wrong password"
     if User.email_exists(new_email):
         return "Email already in use"

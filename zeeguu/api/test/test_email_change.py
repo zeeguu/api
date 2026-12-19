@@ -1,3 +1,4 @@
+from zeeguu.api.test.fixtures import LoggedInClient, client as raw_client
 from zeeguu.api.test.fixtures import logged_in_client as client
 from zeeguu.core.model import UniqueCode, User
 from zeeguu.core.model.db import db
@@ -131,3 +132,13 @@ def test_user_settings_no_longer_changes_the_email_unverified(client):
     assert response.status_code == 400
     assert "Change email" in response.json["message"]
     assert not User.email_exists(NEW_EMAIL)
+
+
+def test_password_stored_mangled_by_an_old_client_is_accepted(raw_client):
+    # Typed "secret+1&x"; the old unencoded signup stored "secret 1". Login
+    # accepts it, so changing the email must too.
+    user = LoggedInClient(raw_client, email="i@mir.lu", password="secret 1")
+
+    assert _request(user, password="secret+1&x").status_code == 200
+    assert _confirm(user, _mailed_code(), password="secret+1&x").status_code == 200
+    assert User.email_exists(NEW_EMAIL)
