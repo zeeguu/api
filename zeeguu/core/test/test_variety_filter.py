@@ -36,10 +36,10 @@ class VarietyFilterTest(TestCase):
         assert "country" not in json.dumps(bool_of(a_query()))
 
     def test_the_country_does_not_leak_into_scoring(self):
-        # It decides eligibility; recency alone decides order among the eligible.
+        # It decides eligibility, never order among the eligible.
         functions = a_query("BE")["query"]["function_score"]["functions"]
 
-        assert len(functions) == 1
+        assert "country" not in json.dumps(functions)
         assert "exp" in functions[0]
 
     def test_videos_survive_a_variety_preference(self):
@@ -88,3 +88,15 @@ class VarietyForTest(ModelTestMixIn, TestCase):
 
         other = LanguageRule().de
         assert UserLanguage.feed_variety_for(self.user, other) is None
+
+
+class LocalNewsRankingTest(TestCase):
+    def test_local_news_is_ranked_lower_not_removed(self):
+        query = a_query()
+        functions = query["query"]["function_score"]["functions"]
+        penalty = [f for f in functions if "news_scope" in json.dumps(f)]
+
+        assert penalty == [
+            {"filter": {"match": {"news_scope": "local"}}, "weight": 0.5}
+        ]
+        assert "news_scope" not in json.dumps(bool_of(query))

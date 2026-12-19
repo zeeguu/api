@@ -31,6 +31,7 @@ from .user_onboarding_message import UserOnboardingMessage
 
 from .article_broken_code_map import ArticleBrokenMap, LowQualityTypes
 from .article_classification import ArticleClassification, ClassificationType, DetectionMethod
+from .article_news_scope import ArticleNewsScope
 from .user_article_broken_report import UserArticleBrokenReport
 from .bookmark_context import BookmarkContext
 from .article_fragment_context import ArticleFragmentContext

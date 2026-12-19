@@ -4,6 +4,7 @@ from zeeguu.core.model import UrlKeyword, Topic
 from zeeguu.core.model.article_url_keyword_map import ArticleUrlKeywordMap
 from zeeguu.core.model.article_topic_map import TopicOriginType, ArticleTopicMap
 from zeeguu.core.model.article_classification import ArticleClassification, ClassificationType
+from zeeguu.core.model.article_news_scope import ArticleNewsScope
 
 from elasticsearch import Elasticsearch
 from zeeguu.core.elastic.settings import ES_CONN_STRING, ES_ZINDEX
@@ -197,6 +198,9 @@ def document_from_article(article, session, current_doc=None):
         # 'news' or 'general' (the crawler's LLM label, set before indexing).
         # The News feed leaves out 'general'; those are the Evergreen tab's.
         "article_type": article.article_type,
+        # 'local', 'national' or 'international' (crawl-time LLM label), None if
+        # not assessed. The News feed ranks local stories lower.
+        "news_scope": ArticleNewsScope.of(article),
     }
     if not embedding_generation_required and current_doc is not None:
         doc["sem_vec"] = list(current_doc["sem_vec"])
