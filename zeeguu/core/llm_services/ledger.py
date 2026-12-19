@@ -257,11 +257,10 @@ def _write(write, model, prompt_version):
         engine = _engine()
         if engine is None:
             return
-        from sqlalchemy.orm import Session
+        from zeeguu.core.model.side_session import side_session
 
-        with Session(bind=engine) as session:
+        with side_session(engine) as session:
             generator_id = write(session)
-            session.commit()
         # Only now: an id from a rolled-back insert would not exist
         _generator_ids[(model, prompt_version)] = generator_id
     except Exception as e:

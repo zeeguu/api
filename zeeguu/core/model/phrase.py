@@ -119,21 +119,19 @@ class Phrase(db.Model):
             pass  # Keep rank as None if we can't calculate it
 
     def _persist_rank_in_separate_session(self, rank):
-        """Persist rank in an isolated session to avoid deadlocks."""
-        from zeeguu.core.model import db
-        from sqlalchemy.orm import sessionmaker
+        """Persist rank in an isolated session to avoid deadlocks. A failure
+        is logged, not raised: the rank is computed again next time."""
+        from zeeguu.core.model.side_session import side_session
 
-        Session = sessionmaker(bind=db.engine)
-        separate_session = Session()
         try:
-            phrase_to_update = (
-                separate_session.query(Phrase).filter(Phrase.id == self.id).first()
-            )
-            if phrase_to_update:
-                phrase_to_update.rank = rank
-                separate_session.commit()
-        finally:
-            separate_session.close()
+            with side_session() as session:
+                phrase_to_update = session.query(Phrase).filter(Phrase.id == self.id).first()
+                if phrase_to_update:
+                    phrase_to_update.rank = rank
+        except Exception as e:
+            from zeeguu.logging import log
+
+            log(f"[phrase] could not save the rank of phrase {self.id}: {e}")
 
 
     @classmethod

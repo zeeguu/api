@@ -8,7 +8,6 @@ from datetime import datetime, timezone, timedelta
 import traceback
 
 from sqlalchemy import inspect
-from sqlalchemy.orm import sessionmaker
 
 from zeeguu.config import ZEEGUU_DATA_FOLDER
 from zeeguu.core.audio_lessons.lesson_builder import LessonBuilder
@@ -57,7 +56,7 @@ from zeeguu.core.model.audio_lesson_dialogue import AudioLessonDialogue
 from zeeguu.core.model.audio_lesson_feedback import AudioLessonFeedback
 from zeeguu.core.model.audio_lesson_refusal import AudioLessonRefusal
 from zeeguu.core.model.daily_lesson_generation_log import DailyLessonGenerationLog
-from zeeguu.core.model.db import db as flask_db  # the module `db` above has no engine
+from zeeguu.core.model.side_session import side_session
 from zeeguu.core.model.user_language import UserLanguage
 from zeeguu.core.model.user_preference import UserPreference
 from zeeguu.core.word_scheduling.basicSR.four_levels_per_word import FourLevelsPerWord
@@ -377,27 +376,23 @@ class DailyLessonGenerator:
             # fix that changes the word leaves it as it was. A failure to
             # record must not replace the refusal, or the learner loses the
             # whole lesson instead of this one word.
-            separate_session = sessionmaker(bind=flask_db.engine)()
             try:
-                AudioLessonRefusal.record(
-                    separate_session,
-                    meaning.id,
-                    teacher_lang.id,
-                    MEANING_LESSON_PROMPT_VERSION,
-                    AudioLessonRefusal.NOT_CORRECT
-                    if isinstance(e, LessonNotCorrect)
-                    else AudioLessonRefusal.NOT_A_SCRIPT,
-                    str(e),
-                )
-                separate_session.commit()
+                with side_session() as session:
+                    AudioLessonRefusal.record(
+                        session,
+                        meaning.id,
+                        teacher_lang.id,
+                        MEANING_LESSON_PROMPT_VERSION,
+                        AudioLessonRefusal.NOT_CORRECT
+                        if isinstance(e, LessonNotCorrect)
+                        else AudioLessonRefusal.NOT_A_SCRIPT,
+                        str(e),
+                    )
             except Exception as recording_error:
-                separate_session.rollback()
                 log(f"[lesson check] could not record the refusal of '{meaning.origin.content}': {recording_error}")
                 from sentry_sdk import capture_exception
 
                 capture_exception(recording_error)
-            finally:
-                separate_session.close()
             raise
 
         # Update progress: script done

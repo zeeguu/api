@@ -59,16 +59,13 @@ class TranslationService(db.Model):
         if found:
             return found
 
-        from sqlalchemy.orm import sessionmaker
+        from zeeguu.core.model.side_session import side_session
 
-        own = sessionmaker(bind=session.get_bind())()
         try:
-            own.add(cls(name))
-            own.commit()
+            with side_session(session.get_bind()) as own:
+                own.add(cls(name))
         except IntegrityError:
-            own.rollback()  # another request created it first
-        finally:
-            own.close()
+            pass  # another request created it first
         # A locking read: a plain SELECT would reuse the caller's REPEATABLE
         # READ snapshot from the lookup above, which predates the new row.
         with session.no_autoflush:
