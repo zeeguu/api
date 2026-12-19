@@ -8,7 +8,7 @@ from zeeguu.core.model import Session
 from zeeguu.core.model import User
 from zeeguu.core.model import UserAvatar
 from zeeguu.core.model.unique_code import UniqueCode
-from zeeguu.api.endpoints.sessions import get_anon_session
+from zeeguu.api.endpoints.sessions import get_anon_session, authorize_as_typed_or_as_old_clients_sent
 from zeeguu.api.utils.abort_handling import make_error
 from zeeguu.api.utils.session_helpers import end_other_sessions, platform_from_form
 
@@ -511,6 +511,47 @@ def confirm_email_change():
     return "OK"
 
 
+@api.route("/change_password", methods=["POST"])
+@cross_domain
+@requires_session
+@allows_unverified
+def change_password():
+    """
+    Change the logged-in user's password by giving the current one.
+
+    The current password is what proves the person here, as it does for the
+    email change: a session alone (a stolen cookie) must not be able to lock
+    the owner out. Unlike /send_code + /reset_password this needs no mail, so
+    it still works for people whose school mail server swallows our codes.
+    Someone who has forgotten the current password uses the reset flow.
+
+    Allowed while unverified, like the email change: whoever never got the
+    verification mail is likely the person who cannot get a reset code either.
+    """
+    user = User.find_by_id(flask.g.user_id)
+    current_password = request.form.get("current_password")
+    new_password = request.form.get("new_password")
+
+    if user.is_anonymous():
+        return bad_request("Anonymous accounts set a password by upgrading the account")
+    if not current_password or not new_password:
+        return bad_request("Current and new password are required")
+    # As login does: accounts made by old clients store the password mangled,
+    # and changing it is what finally stores the real one.
+    if authorize_as_typed_or_as_old_clients_sent(user.email, current_password) is None:
+        return bad_request("Wrong password")
+    if password_is_too_short(new_password):
+        return bad_request("Password is too short")
+    if password_is_too_long(new_password):
+        return bad_request("Password is too long")
+
+    user.update_password(new_password)
+    end_other_sessions(user, keep_session_uuid=flask.g.session_uuid)
+    db_session.commit()
+    log(f"PASSWORD CHANGED: user_id={user.id}")
+    return "OK"
+
+
 @api.route("/send_code/<email>", methods=["POST"])
 @cross_domain
 def send_code(email):
@@ -615,6 +656,12 @@ def submitted_code_is_wrong(submitted_code, db_code):
 
 def password_is_too_short(password):
     return len(password) < 4
+
+
+def password_is_too_long(password):
+    # bcrypt refuses more than 72 bytes (ValueError in hashpw), so a long
+    # passphrase or a non-Latin one would be a 500 instead of a message.
+    return len(password.encode("utf-8")) > 72
 
 
 def delete_all_codes_for_email(email):
