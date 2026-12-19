@@ -69,7 +69,7 @@ from zeeguu.core.model.level_adapted_article_summary_context import (
     LevelAdaptedArticleSummaryContext,
 )
 from zeeguu.core.model.level_adapted_article_text import LevelAdaptedArticleText
-from zeeguu.core.util.parallel import process_in_parallel
+from zeeguu.core.database.parallel import process_in_parallel
 
 session = db.session
 

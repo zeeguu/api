@@ -254,14 +254,13 @@ def _write(write, model, prompt_version):
     if not RECORDING:
         return
     try:
-        engine = _engine()
+        engine = _ledger_engine()
         if engine is None:
             return
-        from sqlalchemy.orm import Session
+        from zeeguu.core.database.side_session import side_session
 
-        with Session(bind=engine) as session:
+        with side_session(engine) as session:
             generator_id = write(session)
-            session.commit()
         # Only now: an id from a rolled-back insert would not exist
         _generator_ids[(model, prompt_version)] = generator_id
     except Exception as e:
@@ -294,7 +293,7 @@ def use_database(uri):
     _own_engine = None
 
 
-def _engine():
+def _ledger_engine():
     """The ledger's engine in this process; None before use_database (tests,
     scripts that do not build the app)."""
     global _own_engine

@@ -28,7 +28,7 @@ def ledger_db(monkeypatch):
     for model in (AIGenerator, LLMFailure, LLMDailyCallStats):
         model.__table__.create(engine)
     monkeypatch.setattr(ledger, "RECORDING", True)
-    monkeypatch.setattr(ledger, "_engine", lambda: engine)
+    monkeypatch.setattr(ledger, "_ledger_engine", lambda: engine)
     monkeypatch.setattr(ledger, "_generator_ids", {})
     yield engine
     engine.dispose()
@@ -228,7 +228,7 @@ def test_a_ledger_that_cannot_write_does_not_break_the_call(ledger_db, monkeypat
     def broken():
         raise RuntimeError("database gone")
 
-    monkeypatch.setattr(ledger, "_engine", broken)
+    monkeypatch.setattr(ledger, "_ledger_engine", broken)
     _claude_answers(monkeypatch)
 
     assert _ask_claude().text == "hej"
