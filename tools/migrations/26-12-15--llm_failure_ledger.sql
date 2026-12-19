@@ -33,7 +33,7 @@ CREATE TABLE llm_failure (
     task ENUM('unlabeled', 'meaning_lesson', 'dialogue_lesson', 'a0_dialogue_lesson', 'lesson_correctness') NOT NULL,
     ai_generator_id INT NOT NULL,
     kind ENUM('timed_out', 'provider_error', 'rejected_by_us') NOT NULL,
-    check_name ENUM('answer_markers', 'language', 'speaker_labels', 'lesson_correctness', 'not_a_script') DEFAULT NULL,
+    failed_check ENUM('answer_markers', 'language', 'speaker_labels', 'lesson_correctness', 'not_a_script') DEFAULT NULL,
     attempt INT DEFAULT NULL,
     max_attempts INT DEFAULT NULL,
     we_stopped_asking TINYINT(1) DEFAULT NULL,

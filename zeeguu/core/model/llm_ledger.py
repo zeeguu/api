@@ -54,7 +54,7 @@ class LLMFailure(db.Model):
     task = Column(_enum(LLMTask, "llm_task"), nullable=False)
     ai_generator_id = Column(Integer, ForeignKey("ai_generator.id"), nullable=False)
     kind = Column(_enum(FailureKind, "llm_failure_kind"), nullable=False)
-    check_name = Column(_enum(LLMCheck, "llm_check"), nullable=True)
+    failed_check = Column(_enum(LLMCheck, "llm_check"), nullable=True)
     attempt = Column(Integer, nullable=True)
     max_attempts = Column(Integer, nullable=True)
     we_stopped_asking = Column(Boolean, nullable=True)

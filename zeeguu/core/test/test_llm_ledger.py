@@ -200,7 +200,7 @@ def test_a_rejection_is_kept_with_its_attempt_and_run(ledger_db):
             )
 
     first, second = _rows(ledger_db, LLMFailure)
-    assert (first.kind, first.check_name, first.attempt, first.max_attempts) == (
+    assert (first.kind, first.failed_check, first.attempt, first.max_attempts) == (
         FailureKind.REJECTED_BY_US, LLMCheck.ANSWER_MARKERS, 1, 2,
     )
     assert (first.we_stopped_asking, second.we_stopped_asking) == (False, True)

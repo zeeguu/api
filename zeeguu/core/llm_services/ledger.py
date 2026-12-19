@@ -179,7 +179,7 @@ def _failure(labels, generator_id, kind, *, detail, check=None, attempt=None, ma
         task=labels.task,
         ai_generator_id=generator_id,
         kind=kind,
-        check_name=check,
+        failed_check=check,
         attempt=attempt,
         max_attempts=max_attempts,
         we_stopped_asking=we_stopped_asking,
