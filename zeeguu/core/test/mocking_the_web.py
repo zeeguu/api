@@ -17,6 +17,10 @@ URL_LEMONDE_VOLS_AMERICAINS = "http://www.lemonde.fr/ameriques/article/2018/03/2
 
 URL_LEMONDE_FORMATION = "https://www.lemonde.fr/idees/article/2018/02/21/formation-le-big-bang-attendra_5260297_3232.html"
 
+URL_POLITIKEN_TEASER_GNAGS = "https://politiken.dk/kultur/film_og_tv/art11059452/Han-er-nok-en-af-de-mest-misforst%C3%A5ede-figurer-p%C3%A5-den-danske-musikscene"
+
+URL_POLITIKEN_FREE_BOB_DYLAN = "https://politiken.dk/kultur/art11048249/Bob-Dylan-bes%C3%B8ger-landsmanden-pave-Leo"
+
 URL_NEWSCIENTIST_FISH = "https://www.newscientist.com/article/2164774-in-30-years-asian-pacific-fish-will-be-gone-and-then-were-next/"
 
 URL_PROPUBLICA_INVESTING = "https://www.propublica.org/article/warren-buffett-recommends-investing-in-index-funds-but-many-of-his-employees-do-not-have-that-option"
@@ -68,6 +72,8 @@ URLS_TO_MOCK = {
     URL_LEMONDE_FORMATION: "lemonde_formation.html",
     URL_LEMONDE_VOLS_AMERICAINS: "lemonde_vols_americans.html",
     URL_NEWSCIENTIST_FISH: "newscientist_fish.html",
+    URL_POLITIKEN_TEASER_GNAGS: "politiken_teaser_gnags.html",
+    URL_POLITIKEN_FREE_BOB_DYLAN: "politiken_free_bob_dylan.html",
     URL_ONION_US_MILITARY: "onion_us_military.html",
     URL_PROPUBLICA_INVESTING: "propublica_investing.html",
     URL_SPIEGEL_RSS: "spiegel.rss",

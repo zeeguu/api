@@ -13,6 +13,11 @@ HTML_READ_MORE_PATTERNS = [
     ,
     "Sie haben keinen Zugang? Jetzt gratis testen!.",
     "Jetzt Gratismonat beginnen",
+    # Politiken: the subscription box under a teaser. The plain-text list has
+    # "Allerede abonnent?", but newspaper drops the box from the text, so the
+    # teaser got through (api#1064). Not "Allerede abonnent?" here: OLFI shows
+    # it on free pages too.
+    "Bliv abonnent nu",
 ]
 
 PLAIN_TEXT_PAYWALL_PATTERNS = [

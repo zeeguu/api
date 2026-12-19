@@ -5,6 +5,7 @@ from zeeguu.core.test.rules.user_rule import UserRule
 from zeeguu.core.content_cleaning.content_cleaner import cleanup_non_content_bits
 from zeeguu.core.content_quality.quality_filter import (
     sufficient_quality,
+    sufficient_quality_html,
     LowQualityTypes,
 )
 
@@ -39,6 +40,23 @@ class TestRetrieveAndCompute(ModelTestMixIn):
 
         is_quality, _, _ = sufficient_quality(art)
         assert not is_quality
+
+    def test_politiken_teaser(self):
+        # The text ends where the subscription box begins; only the HTML shows it.
+        art = newspaper.Article(URL_POLITIKEN_TEASER_GNAGS)
+        art.download()
+        art.parse()
+
+        is_quality, _, code = sufficient_quality(art)
+        assert not is_quality
+        assert code == LowQualityTypes.HTML_PATTERN
+
+    def test_politiken_free_article_passes_html_check(self):
+        art = newspaper.Article(URL_POLITIKEN_FREE_BOB_DYLAN)
+        art.download()
+        art.parse()
+
+        assert sufficient_quality_html(art.html)[0]
 
     def test_fragment_removal(self):
         art = newspaper.Article(URL_ONION_US_MILITARY)
