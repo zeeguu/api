@@ -44,6 +44,9 @@ class UserPreference(db.Model):
     PRONOUNCE_IN_READER = "pronounce_reader"
     MAX_WORDS_TO_SCHEDULE = "max_words_to_schedule"
     FILTER_DISTURBING_CONTENT = "filter_disturbing_content"  # Filter violence/death/tragedy articles
+    # "true" ranks international stories higher in the News feed. No Settings
+    # control yet: set by hand for a learner who asked for world news (Dec 2026).
+    FAVOR_INTERNATIONAL_NEWS = "favor_international_news"
     SHOW_EASIER_ARTICLES = "show_easier_articles"  # Also show articles below the user's CEFR level
     SHOW_MWE_HINTS = "show_mwe_hints"  # Show hints for multi-word expressions
     SHOW_READING_TIMER = "show_reading_timer"  # Show timer in reader and exercises
@@ -286,6 +289,14 @@ class UserPreference(db.Model):
         Transition scaffolding: see core/exercises/practice_grid.py."""
         for row in cls.query.filter_by(user_id=user.id, key=cls.PRACTICE_GRID).all():
             session.delete(row)
+
+    @classmethod
+    def favors_international_news(cls, user: User):
+        """Rank international stories higher in the News feed. Default: False."""
+        setting = UserPreference.query.filter_by(
+            user_id=user.id, key=cls.FAVOR_INTERNATIONAL_NEWS
+        ).first()
+        return bool(setting) and setting.value == "true"
 
     @classmethod
     def is_filter_disturbing_content_enabled(cls, user: User):

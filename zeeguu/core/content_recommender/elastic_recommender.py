@@ -190,6 +190,7 @@ def article_recommendations_for_user(
         articles_to_exclude=articles_to_exclude,
         filter_disturbing=filter_disturbing,
         page=page,
+        favor_international=UserPreference.favors_international_news(user),
     )
 
     res = es.search(index=ES_ZINDEX, body=query_body)

@@ -11,9 +11,20 @@ from zeeguu.core.test.rules.user_rule import UserRule
 db_session = zeeguu.core.model.db.session
 
 
-def a_query(feed_variety=None):
+def a_query(feed_variety=None, favor_international=False):
     return build_elastic_recommender_query(
-        10, "", "", None, "1d", "1d", 0.6, "", "", [], feed_variety=feed_variety
+        10,
+        "",
+        "",
+        None,
+        "1d",
+        "1d",
+        0.6,
+        "",
+        "",
+        [],
+        feed_variety=feed_variety,
+        favor_international=favor_international,
     )
 
 
@@ -100,3 +111,13 @@ class LocalNewsRankingTest(TestCase):
             {"filter": {"match": {"news_scope": "local"}}, "weight": 0.5}
         ]
         assert "news_scope" not in json.dumps(bool_of(query))
+
+    def test_international_news_is_favored_only_when_asked(self):
+        def boosts(query):
+            functions = query["query"]["function_score"]["functions"]
+            return [f for f in functions if "international" in json.dumps(f)]
+
+        assert boosts(a_query()) == []
+        assert boosts(a_query(favor_international=True)) == [
+            {"filter": {"match": {"news_scope": "international"}}, "weight": 2.0}
+        ]

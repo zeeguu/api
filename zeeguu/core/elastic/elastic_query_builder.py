@@ -9,6 +9,8 @@ from zeeguu.core.model.article import Article
 
 # Score multiplier for local news in the News feed (see local_news_penalty).
 LOCAL_NEWS_WEIGHT = 0.5
+# Score multiplier for international news, for a learner who favors it.
+INTERNATIONAL_NEWS_WEIGHT = 2.0
 
 
 def match(key, value):
@@ -66,6 +68,7 @@ def build_elastic_recommender_query(
     filter_disturbing=False,
     page=0,
     feed_variety=None,
+    favor_international=False,
 ):
     """
     Builds an elastic search query for article recommendations.
@@ -219,10 +222,20 @@ def build_elastic_recommender_query(
         "weight": LOCAL_NEWS_WEIGHT,
     }
 
+    scoring_functions = [recency_preference, local_news_penalty]
+    if favor_international:
+        # Ranked higher, not exclusive: national stories still show up.
+        scoring_functions.append(
+            {
+                "filter": match("news_scope", "international"),
+                "weight": INTERNATIONAL_NEWS_WEIGHT,
+            }
+        )
+
     # Note: difficulty scoring removed - we now filter by CEFR level instead
     # The functions multiply (function_score's default score_mode).
     full_query["query"]["function_score"].update(
-        {"functions": [recency_preference, local_news_penalty]}
+        {"functions": scoring_functions}
     )
     full_query["query"]["function_score"].update(bool_query_body)
 
