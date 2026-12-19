@@ -1,5 +1,6 @@
 from zeeguu.core.model.badge import Badge
 from zeeguu.core.model.badge_category import ActivityMetric, BadgeCategory, AwardMechanism
+from zeeguu.core.model.race_safe import find_or_create_and_report
 from zeeguu.core.model.user_badge import UserBadge
 from zeeguu.core.model.user_badge_progress import UserBadgeProgress
 from zeeguu.logging import log
@@ -97,11 +98,15 @@ def _award_new_badges(db_session, badge_category_id: int, user_id: int, current_
 
     missing_ids = [bid for bid in badge_ids if bid not in owned_ids]
 
-    created = [
-        UserBadge(user_id=user_id, badge_id=badge_id)
-        for badge_id in missing_ids
-    ]
-
-    db_session.add_all(created)
+    created = []
+    for badge_id in missing_ids:
+        user_badge, was_created = find_or_create_and_report(
+            db_session,
+            UserBadge,
+            dict(user_id=user_id, badge_id=badge_id),
+            lambda bid=badge_id: UserBadge(user_id=user_id, badge_id=bid),
+        )
+        if was_created:
+            created.append(user_badge)
 
     return created

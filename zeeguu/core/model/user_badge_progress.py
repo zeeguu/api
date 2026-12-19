@@ -1,3 +1,5 @@
+from sqlalchemy.exc import IntegrityError
+
 from zeeguu.core.model.db import db
 
 
@@ -46,25 +48,64 @@ class UserBadgeProgress(db.Model):
         return cls.query.filter(cls.user_id == user_id, cls.badge_category_id.in_(badge_category_ids)).all()
 
     @classmethod
-    def _get_or_create(
+    def _upsert_with_lock(
             cls,
             session,
             user_id: int,
             badge_category_id: int,
+            initial_value: int,
+            update_fn,
     ) -> "UserBadgeProgress":
         """
-        Internal helper to fetch existing metric or create a new one (value=0).
+        Race-safe fetch-or-create and mutate for (user_id, badge_category_id).
+
+        Avoids InnoDB gap-lock deadlocks on missing rows (by never taking
+        FOR UPDATE before the row exists) and prevents both duplicate-key
+        IntegrityErrors and lost updates under MySQL REPEATABLE READ.
         Does not commit.
         """
-        record = cls.query.filter_by(
+        record = session.query(cls).filter_by(
             user_id=user_id,
-            badge_category_id=badge_category_id
+            badge_category_id=badge_category_id,
         ).one_or_none()
 
-        if not record:
-            record = cls(user_id=user_id, badge_category_id=badge_category_id, value=0)
-            session.add(record)
+        if record is None:
+            try:
+                with session.begin_nested():
+                    record = cls(
+                        user_id=user_id,
+                        badge_category_id=badge_category_id,
+                        value=initial_value,
+                    )
+                    session.add(record)
+                return record
+            except IntegrityError:
+                # Another request inserted the row first. Now that it exists,
+                # lock it exclusively (avoiding S->X upgrade deadlocks) and
+                # populate_existing() so we see the winner's committed value.
+                record = (
+                    session.query(cls)
+                    .filter_by(
+                        user_id=user_id,
+                        badge_category_id=badge_category_id,
+                    )
+                    .with_for_update()
+                    .populate_existing()
+                    .one_or_none()
+                )
+                if record is None:
+                    raise
+        else:
+            # Flush any prior modification to this row in the same transaction
+            # before refreshing, then acquire an exclusive row lock so we read
+            # the latest committed value rather than a stale REPEATABLE READ
+            # snapshot.
+            if session.is_modified(record):
+                session.flush([record])
+            session.refresh(record, with_for_update=True)
 
+        update_fn(record)
+        session.add(record)
         return record
 
     @classmethod
@@ -78,10 +119,16 @@ class UserBadgeProgress(db.Model):
         """
         Increment value by the given amount.
         """
-        record = cls._get_or_create(session, user_id, badge_category_id)
-        record.value += increment
-        session.add(record)
-        return record
+        def _increment(record):
+            record.value += increment
+
+        return cls._upsert_with_lock(
+            session,
+            user_id,
+            badge_category_id,
+            initial_value=increment,
+            update_fn=_increment,
+        )
 
     @classmethod
     def create_or_update(
@@ -94,7 +141,13 @@ class UserBadgeProgress(db.Model):
         """
         Overwrite value with a new value.
         """
-        record = cls._get_or_create(session, user_id, badge_category_id)
-        record.value = value
-        session.add(record)
-        return record
+        def _overwrite(record):
+            record.value = value
+
+        return cls._upsert_with_lock(
+            session,
+            user_id,
+            badge_category_id,
+            initial_value=value,
+            update_fn=_overwrite,
+        )
