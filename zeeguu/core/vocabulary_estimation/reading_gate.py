@@ -8,14 +8,14 @@ is stored; gating is evaluated at query time against `GATE_LOG_ODDS`, so
 threshold changes, opt-ins, and toggle flips take effect immediately without
 backfilling or deleting schedules.
 
-Only the stems of the learner's own user_words are tracked (ADR 032, "gate
+Only the lemmas of the learner's own user_words are tracked (ADR 032, "gate
 scope"): a word can only be practised if it was translated.
 """
 
 import math
 
 from zeeguu.core.util.text import split_words_from_text
-from zeeguu.core.vocabulary_estimation.model import replay, stemmer_for
+from zeeguu.core.vocabulary_estimation.model import lemmatizer_for, replay
 from zeeguu.core.vocabulary_estimation.reading_events import reading_events
 
 READING_GATE_FEATURE = "reading_gate"
@@ -86,14 +86,21 @@ def _user_words_for_language(user, language):
     )
 
 
-def _single_word_stems(user_words, reduce):
-    """Map {user_word.id: stem} for single-word origins (multi-word phrases skipped)."""
-    stem_of = {}
+def _single_word_lemmas(user_words, reduce):
+    """Map {user_word.id: lemma} for single-word origins (multi-word phrases skipped).
+
+    Checks whitespace before splitting words so origins with digits like
+    'omkring 350' aren't collapsed to a single word when numbers are stripped.
+    """
+    lemma_of = {}
     for user_word in user_words:
-        words = split_words_from_text(user_word.meaning.origin.content or "")
+        content = (user_word.meaning.origin.content or "").strip()
+        if len(content.split()) != 1:
+            continue
+        words = split_words_from_text(content)
         if len(words) == 1:
-            stem_of[user_word.id] = reduce(words[0])
-    return stem_of
+            lemma_of[user_word.id] = reduce(words[0])
+    return lemma_of
 
 
 def _log_odds_changed(old_value, new_value):
@@ -134,19 +141,19 @@ def update_reading_evidence(session, user, language):
     Returns [(user_word, WordEvidence)] for words that crossed the gate.
     """
     user_words = _user_words_for_language(user, language)
-    reduce = stemmer_for(language.code)
-    stem_of = _single_word_stems(user_words, reduce)
+    reduce = lemmatizer_for(language.code)
+    lemma_of = _single_word_lemmas(user_words, reduce)
 
-    if stem_of:
-        events = reading_events(user, language, reduce, set(stem_of.values()))
-        evidence_by_stem = replay(events)
+    if lemma_of:
+        events = reading_events(user, language, reduce, set(lemma_of.values()))
+        evidence_by_lemma = replay(events)
     else:
-        evidence_by_stem = {}
+        evidence_by_lemma = {}
 
     changed = []
     for user_word in user_words:
-        stem = stem_of.get(user_word.id)
-        word_evidence = evidence_by_stem.get(stem) if stem is not None else None
+        lemma = lemma_of.get(user_word.id)
+        word_evidence = evidence_by_lemma.get(lemma) if lemma is not None else None
 
         if _save_word_evidence(session, user_word, word_evidence):
             changed.append((user_word, word_evidence))

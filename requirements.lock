@@ -120,6 +120,7 @@ seaborn==0.13.2           # via -r requirements.txt
 sentry-sdk==2.76.0        # via -r requirements.txt
 setuptools==81.0.0        # via -r requirements.txt
 simhash==2.1.2            # via -r requirements.txt
+simplemma==2.0.0          # via -r requirements.txt
 six==1.17.0               # via apscheduler, feedfinder2, langdetect
 sniffio==1.3.1            # via anthropic
 soupsieve==4.1.3          # via beautifulsoup4

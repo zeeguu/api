@@ -60,6 +60,7 @@ langdetect
 lingua-language-detector
 pyphen
 regex
+simplemma
 
 # HTTP & APIs
 requests

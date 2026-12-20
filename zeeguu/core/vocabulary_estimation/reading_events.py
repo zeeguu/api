@@ -191,9 +191,10 @@ def _collect_lookups(user, language, reduce, stems_of_interest) -> _LookupHistor
         bookmark_id,
         article_id,
     ) in _fetch_lookup_rows(user, language):
-        words = split_words_from_text(content or "")
+        content_str = (content or "").strip()
+        words = split_words_from_text(content_str)
         stems = {reduce(w) for w in words}
-        if is_mwe or len(words) > 1:
+        if is_mwe or len(content_str.split()) > 1 or len(words) > 1:
             record_translation(
                 stems,
                 time,
