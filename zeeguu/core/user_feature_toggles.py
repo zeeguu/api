@@ -47,6 +47,7 @@ def _feature_map():
         "fast_progression": _fast_progression,
         "resolve_disagreements": _resolve_disagreements,
         "vary_exercise_contexts_default": _vary_exercise_contexts_default,
+        "reading_gate": _reading_gate,
     }
 
 
@@ -276,3 +277,11 @@ def _vary_exercise_contexts_default(user: User):
         return False
     digest = hashlib.sha256(f"vary_exercise_contexts:{user.id}".encode()).digest()
     return digest[0] < 128
+
+
+def _reading_gate(user: User):
+    """
+    Leave words the learner reads fluently without look-ups out of exercises
+    (ADR 032). Dev accounts only while we audit what the gate excludes.
+    """
+    return bool(user.is_dev)

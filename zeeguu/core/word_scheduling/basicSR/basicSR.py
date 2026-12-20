@@ -12,6 +12,7 @@ from zeeguu.core.word_scheduling.basicSR.frequency_slots import (
     SlotWord,
     words_to_take_out,
 )
+from zeeguu.core.vocabulary_estimation import apply_reading_gate
 
 ONE_DAY = 60 * 24
 
@@ -210,6 +211,7 @@ class BasicSRSchedule(db.Model):
                 -Phrase.rank.desc()
             )  # By using the negative for rank, we ensure NULL is last.
         )
+        unscheduled_meanings = apply_reading_gate(unscheduled_meanings, user)
         if limit is None:
             return unscheduled_meanings.all()
         else:
@@ -297,7 +299,7 @@ class BasicSRSchedule(db.Model):
             return
 
         def light_query(*columns):
-            return (
+            return apply_reading_gate(
                 db.session.query(UserWord.id, Phrase.rank, Phrase.content, *columns)
                 .join(Meaning, UserWord.meaning_id == Meaning.id)
                 .join(Phrase, Meaning.origin_id == Phrase.id)
@@ -305,7 +307,8 @@ class BasicSRSchedule(db.Model):
                 .filter(UserWord.user_id == user.id)
                 .filter(UserWord.fit_for_study == 1)
                 .filter(UserWord.learned_time == None)
-                .filter(Phrase.language_id == user.learned_language_id)
+                .filter(Phrase.language_id == user.learned_language_id),
+                user,
             )
 
         scheduled = [
@@ -372,7 +375,7 @@ class BasicSRSchedule(db.Model):
             .filter(Phrase.language_id == _lang_to_look_at)
             .filter(BasicSRSchedule.id != None)
         )
-        return query
+        return apply_reading_gate(query, user)
 
     @classmethod
     def scheduled_words_due_today(cls, user, limit=None):
@@ -459,16 +462,15 @@ class BasicSRSchedule(db.Model):
         """
         from zeeguu.core.model.bookmark import Bookmark
 
-        result = (
+        query = (
             cls.query.join(UserWord)
             .filter(UserWord.user_id == user.id)
             .filter(UserWord.fit_for_study == 1)
             .join(Meaning, UserWord.meaning_id == Meaning.id)
             .join(Phrase, Meaning.origin_id == Phrase.id)
             .filter(Phrase.language_id == user.learned_language_id)
-            .order_by(cls.next_practice_time.asc())
-            .first()
         )
+        result = apply_reading_gate(query, user).order_by(cls.next_practice_time.asc()).first()
 
         if result:
             return result.next_practice_time
