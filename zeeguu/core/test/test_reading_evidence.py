@@ -29,8 +29,8 @@ from zeeguu.core.vocabulary_estimation import (
     TextRead,
     WordLookup,
     is_known_from_reading,
+    lemmatizer_for,
     replay,
-    stemmer_for,
     update_reading_evidence,
 )
 
@@ -82,11 +82,36 @@ class ReplayTest(TestCase):
             events.append(WordLookup(at(clean_reads + 1), "aber"))
             self.assertLess(replay(events)["aber"].log_odds, GATE_LOG_ODDS)
 
-    def test_stemmer_merges_inflections_and_drops_apostrophes(self):
-        reduce = stemmer_for("da")
-        self.assertEqual(reduce("Hunden"), reduce("hund"))
-        self.assertEqual(stemmer_for("fr")("l'"), "l")
-        self.assertEqual(stemmer_for("xx")("Word"), "word")
+    def test_lemmatizer_merges_inflections_and_avoids_snowball_collisions(self):
+        da = lemmatizer_for("da")
+        # True inflections still merge:
+        self.assertEqual(da("Hunden"), da("hund"))
+        self.assertEqual(da("er"), da("være"))
+        self.assertEqual(da("forskere"), da("forskerne"))
+        self.assertEqual(da("OGSÅ"), da("også"))
+
+        # Snowball over-stemming collisions stay separate:
+        self.assertNotEqual(da("mod"), da("Modige"))
+        self.assertNotEqual(da("være"), da("værre"))
+        self.assertNotEqual(da("men"), da("mens"))
+        self.assertNotEqual(da("men"), da("mener"))
+        self.assertNotEqual(da("lever"), da("leveren"))
+        self.assertNotEqual(da("bygger"), da("byger"))
+        self.assertNotEqual(da("bygger"), da("byg"))
+        self.assertNotEqual(da("plads"), da("plade"))
+
+        # German nouns keep capitalization signal (not confused with verb 'hausen'):
+        de = lemmatizer_for("de")
+        self.assertEqual(de("Haus"), de("Häuser"))
+        self.assertEqual(de("Haus"), "haus")
+
+        # Languages Snowball lacked (pl, el, bg), apostrophes, empty & unknown fallback:
+        self.assertEqual(lemmatizer_for("pl")("psów"), "pies")
+        self.assertEqual(lemmatizer_for("el")("σπίτια"), "σπίτι")
+        self.assertEqual(lemmatizer_for("bg")("книгите"), "книга")
+        self.assertEqual(lemmatizer_for("fr")("l'"), "l")
+        self.assertEqual(lemmatizer_for("fr")("'"), "")
+        self.assertEqual(lemmatizer_for("xx")("Word"), "word")
 
     def test_log_odds_changed_ignores_mysql_float32_rounding(self):
         from zeeguu.core.vocabulary_estimation.reading_gate import _log_odds_changed
@@ -284,14 +309,21 @@ class ReadingGateTest(ModelTestMixIn):
     def test_multi_word_phrases_are_never_gated(self):
         user = self._new_dev_user()
         phrase = self._word(user, "til gengæld", looked_up_at=at(0))
+        with_number = self._word(user, "omkring 350", looked_up_at=at(0))
         for i in range(1, 10):
-            self._read(user, f"til gengæld var dagen god nummer {i}", at(i * 60))
+            self._read(
+                user,
+                f"til gengæld var omkring 350 dage gode nummer {i}",
+                at(i * 60),
+            )
 
         changed = self._update(user)
 
         self.assertEqual(changed, [])
         self.assertFalse(is_known_from_reading(phrase))
         self.assertIsNone(phrase.reading_log_odds)
+        self.assertFalse(is_known_from_reading(with_number))
+        self.assertIsNone(with_number.reading_log_odds)
 
     def test_every_meaning_of_a_fluently_read_form_is_gated(self):
         # det = it / this / the: reading shows the form, not the meaning.
