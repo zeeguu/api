@@ -34,6 +34,9 @@ from zeeguu.core.user_statistics.exercise_corectness import (
 )
 from zeeguu.core.user_statistics.reading_sessions import summarize_reading_activity
 from zeeguu.core.user_statistics.session_history import session_history
+from zeeguu.core.user_statistics.activity_time import activity_time
+from zeeguu.core.model.daily_audio_lesson import DailyAudioLesson
+from zeeguu.core.model.user_listening_session import UserListeningSession
 
 db_session = zeeguu.core.model.db.session
 
@@ -440,6 +443,49 @@ class SessionHistoryTest(ModelTestMixIn, TestCase):
         assert reading[1]["away"] == [
             [iso(start + timedelta(minutes=5)), iso(start + timedelta(minutes=7)), "closed"]
         ]
+
+
+    def _listening(self, start, language=None):
+        lesson = DailyAudioLesson(self.user, "test", language=language or self.language)
+        db_session.add(lesson)
+        db_session.commit()
+        session = UserListeningSession(self.user.id, lesson.id, start)
+        session.duration = 4 * MINUTE_MS
+        db_session.add(session)
+        db_session.commit()
+        return session
+
+    def test_activity_time_adds_up_like_the_history(self):
+        # activity_time is the history without its details, for adding up
+        # weeks: every rule about which session counts must agree.
+        day = lambda n: self.now - timedelta(days=n)
+        other = self.user.native_language
+        self._reading(day(1))
+        self._reading(day(2), duration_ms=0)  # never closed
+        self._exercise_session(day(1), ["C", "W"])
+        UserExerciseSession(self.user.id, day(3))  # no exercises: not added
+        self._browsing(day(1))
+        self._browsing(day(2), language=other)
+        legacy_with_word = self._browsing(day(3))
+        legacy_with_word.language_id = None
+        BookmarkRule(self.user).bookmark.browsing_session_id = legacy_with_word.id
+        self._browsing(day(4)).language_id = None  # legacy, nothing translated
+        self._listening(day(1))
+        self._listening(day(2), language=other)
+        self._browsing(day(90))  # out of range
+        db_session.commit()
+
+        def totals(sessions):
+            result = {}
+            for s in sessions:
+                result[s["session_type"]] = result.get(s["session_type"], 0) + s["duration"]
+            return result
+
+        light = activity_time(self.user.id, self.language.id, self.from_date, self.to_date)
+
+        assert totals(light) == totals(self._history())
+        assert set(totals(light)) == {"reading", "exercise", "browsing", "audio"}
+        assert all(s["start_time"].endswith("Z") for s in light)
 
 
 class ExerciseTimeCapTest(TestCase):
