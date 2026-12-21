@@ -15,6 +15,7 @@ from . import api
 from zeeguu.api.utils import requires_session, json_result
 from zeeguu.core.model import User
 from zeeguu.core.user_statistics.session_history import session_history
+from zeeguu.core.user_statistics.activity_time import activity_time
 
 
 def _parse_iso(date_str):
@@ -66,4 +67,24 @@ def session_history_api():
 
     return json_result(
         session_history(user.id, user.learned_language.id, from_date, to_date)
+    )
+
+
+@api.route("/activity_time", methods=["GET"])
+@requires_session
+def activity_time_api():
+    """
+    How long the current user was active, session by session, in their
+    learned language: what /session_history returns without the details,
+    light enough for months (the weekly chart on Activity -> History).
+
+    Query params: as /session_history.
+
+    Returns [{session_type, start_time (ISO, UTC), duration (ms)}].
+    """
+    user = User.find_by_id(flask.g.user_id)
+    from_date, to_date = date_range_from_request()
+
+    return json_result(
+        activity_time(user.id, user.learned_language.id, from_date, to_date)
     )
