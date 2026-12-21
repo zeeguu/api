@@ -16,6 +16,9 @@ from zeeguu.api.utils import requires_session, json_result
 from zeeguu.core.model import User
 from zeeguu.core.user_statistics.session_history import session_history
 from zeeguu.core.user_statistics.activity_time import activity_time
+from zeeguu.core.user_statistics.goal_days import goal_days
+from zeeguu.core.model.db import db
+from zeeguu.core.model.user_language import UserLanguage
 
 
 def _parse_iso(date_str):
@@ -88,3 +91,23 @@ def activity_time_api():
     return json_result(
         activity_time(user.id, user.learned_language.id, from_date, to_date)
     )
+
+
+@api.route("/goal_days", methods=["GET"])
+@requires_session
+def goal_days_api():
+    """
+    The days the current user reached their daily goal in their learned
+    language (the day calendar on Activity -> History). See goal_days.
+
+    Query params: as /session_history.
+
+    Returns {days: [{date (local, YYYY-MM-DD), goal_minutes (null when only a
+    streak tells)}], known_from (before it, a day not listed is unknown, not
+    missed), daily_streak, max_streak, max_streak_end}.
+    """
+    user = User.find_by_id(flask.g.user_id)
+    from_date, to_date = date_range_from_request()
+    user_language = UserLanguage.find_or_create(db.session, user, user.learned_language)
+
+    return json_result(goal_days(user, user_language, from_date, to_date))
