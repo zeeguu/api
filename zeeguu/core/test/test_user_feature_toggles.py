@@ -88,3 +88,10 @@ def test_verbal_flashcards_feature_is_disabled_for_non_danish_learners(monkeypat
     )
 
     assert _verbal_flashcards(_stub_user(is_dev=True, learned_language_code="de")) is False
+
+
+def test_copy_exercise_link_is_for_dev_accounts_only():
+    from zeeguu.core.user_feature_toggles import is_feature_enabled_for_user
+
+    assert is_feature_enabled_for_user("copy_exercise_link", _stub_user(is_dev=True))
+    assert not is_feature_enabled_for_user("copy_exercise_link", _stub_user())

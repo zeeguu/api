@@ -46,6 +46,7 @@ def _feature_map():
         "gamification": _gamification,
         "fast_progression": _fast_progression,
         "resolve_disagreements": _resolve_disagreements,
+        "copy_exercise_link": _copy_exercise_link,
         "vary_exercise_contexts_default": _vary_exercise_contexts_default,
         "reading_gate": _reading_gate,
     }
@@ -259,6 +260,14 @@ def _resolve_disagreements(user: User):
     When the translators disagree on a reader lookup, an LLM settles it
     (/resolve_translation_disagreement) instead of the alternatives menu
     opening by itself. Dev accounts only while we watch it.
+    """
+    return bool(user.is_dev)
+
+
+def _copy_exercise_link(user: User):
+    """
+    "Copy link" in the exercise report dialog: a link to one exercise, for
+    debugging. Dev accounts only.
     """
     return bool(user.is_dev)
 
