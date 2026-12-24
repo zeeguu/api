@@ -192,11 +192,26 @@ def resolve_public_ips(
     return ips
 
 
+def _read_bounded(resp: requests.Response, max_bytes: int) -> bytes:
+    """
+    Read at most `max_bytes` from a streamed response; abort if larger.
+
+    A real CIMD file is ~300 bytes, but the URL is caller-controlled: calling
+    `resp.content` would let a malicious host stream gigabytes into RAM and
+    OOM-crash the Gunicorn worker.
+    """
+    chunks: list[bytes] = []
+    total = 0
+    for chunk in resp.iter_content(chunk_size=4096):
+        total += len(chunk)
+        if total > max_bytes:
+            raise CIMDError("Client metadata document exceeds size limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def _fetch_bytes(url: str) -> bytes:
-    """
-    Fetch the metadata URL over HTTPS with redirects disabled, a tight timeout,
-    and a strict 16 KB streaming cap.
-    """
+    """Fetch `url` over HTTPS with redirects off, 5s timeout, and 16 KB cap."""
     try:
         with requests.get(
             url,
@@ -210,25 +225,7 @@ def _fetch_bytes(url: str) -> bytes:
         ) as resp:
             if resp.status_code != 200:
                 raise CIMDError(f"Client metadata fetch returned HTTP {resp.status_code}")
-
-            content_length = resp.headers.get("Content-Length")
-            if content_length is not None:
-                try:
-                    if int(content_length) > MAX_DOCUMENT_BYTES:
-                        raise CIMDError("Client metadata document exceeds size limit")
-                except ValueError:
-                    pass
-
-            chunks: list[bytes] = []
-            total = 0
-            for chunk in resp.iter_content(chunk_size=4096):
-                total += len(chunk)
-                if total > MAX_DOCUMENT_BYTES:
-                    raise CIMDError("Client metadata document exceeds size limit")
-                chunks.append(chunk)
-            return b"".join(chunks)
-    except CIMDError:
-        raise
+            return _read_bounded(resp, MAX_DOCUMENT_BYTES)
     except requests.RequestException as exc:
         raise CIMDError("Failed to fetch client metadata document") from exc
 
