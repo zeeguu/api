@@ -1,60 +1,57 @@
 """
-Client ID Metadata Document (CIMD) loader with SSRF protection.
+Client ID Metadata Document (CIMD) adapter backed by `cimdkit`.
 
-In MCP's OAuth 2.1 flow, a client identifies itself with an HTTPS URL pointing
-to a small JSON document (draft-ietf-oauth-client-id-metadata-document-00).
-Because that URL comes from an untrusted query parameter, every fetch must:
-  1. Require a canonical HTTPS URL with a real hostname and a non-root path.
-  2. Resolve DNS and reject any non-public IP (loopback, LAN, link-local,
-     cloud metadata, IPv4-mapped IPv6, etc.).
-  3. Fetch over HTTPS with redirects disabled and tight timeout / size caps so
-     a slow, redirecting, or huge host cannot abuse or hang a Gunicorn worker.
-  4. Validate the returned metadata (exact `client_id` match, valid
-     `redirect_uris`, public PKCE auth method).
+`cimdkit` owns the IETF draft validation and SSRF-safe fetch (HTTPS-only,
+public-IP DNS check, IP-pinned stdlib TLS connection, no redirects, 5 KB size
+cap, duplicate-key rejection, and loopback any-port redirect matching).
+
+This module only defines Zeeguu's policy and adapts `cimdkit.ClientMetadata`
+into the `CIMDClient` interface that Authlib expects.
 """
 
 from dataclasses import dataclass
-import ipaddress
-import json
-import socket
-from urllib.parse import urlsplit
 
-import requests
+from cimdkit import CIMDError, ClientResolver, Policy, redirect_uri_matches
+from cimdkit.fetch import system_resolver
 
 from zeeguu.core.model.oauth_app_session import VALID_SCOPES
 
 MAX_CLIENT_ID_LENGTH = 512
 MAX_CLIENT_NAME_LENGTH = 255
-MAX_REDIRECT_URI_LENGTH = 512
-MAX_DOCUMENT_BYTES = 16 * 1024  # 16 KB
-FETCH_TIMEOUT_SECONDS = 5.0
 
-_FORBIDDEN_REDIRECT_SCHEMES = frozenset({"javascript", "data", "vbscript", "blob", "file"})
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-
-
-class CIMDError(ValueError):
-    """Raised when a Client ID Metadata Document URL or payload is invalid or unsafe."""
+ZEEGUU_CIMD_POLICY = Policy(
+    grant_types=("authorization_code",),
+    response_types=("code",),
+    auth_methods=("none",),
+    forbidden_client_ids=("https://zeeguu.org",),
+)
 
 
-@dataclass(frozen=True)
-class ParsedClientURL:
-    url: str  # original client_id URL string
-    hostname: str  # lowercase DNS hostname (verified public and shown on consent screen)
-    port: int  # TCP port (default 443)
+def _ipv4_first_resolver(host: str, port: int) -> list[str]:
+    """Resolve all IPs (so cimdkit checks every IPv4 & IPv6 address),
+    listing IPv4 first so Docker containers without IPv6 routing still connect."""
+    addrs = system_resolver(host, port)
+    return sorted(addrs, key=lambda ip: ":" in ip)
+
+
+# No caching for now (max_ttl=0); logins are rare, and caching can be enabled
+# later by raising max_ttl.
+_default_resolver = ClientResolver(
+    ZEEGUU_CIMD_POLICY,
+    max_ttl=0,
+    resolver=_ipv4_first_resolver,
+)
 
 
 @dataclass(frozen=True)
 class CIMDClient:
-    """Validated OAuth 2.1 public client built from a Client ID Metadata Document."""
+    """Validated OAuth 2.1 public client exposing Authlib's ClientMixin methods."""
 
     client_id: str  # canonical HTTPS URL; exact match with the fetched URL
-    client_name: str  # human-readable app name from the metadata document
+    client_name: str  # display name from metadata (falls back to client_domain)
     client_domain: str  # hostname taken from client_id URL (never from JSON)
-    redirect_uris: tuple[str, ...]  # allowed callback URIs (exact match required)
+    redirect_uris: tuple[str, ...]  # registered callback URIs
     token_endpoint_auth_method: str = "none"  # public PKCE client
-
-    # --- Authlib ClientMixin interface ---
 
     def get_client_id(self) -> str:
         return self.client_id
@@ -67,11 +64,13 @@ class CIMDClient:
         if not scope or not scope.strip():
             return "read write"
         allowed = [s for s in scope.split() if s in VALID_SCOPES]
-        # Preserve order while deduplicating
         return " ".join(dict.fromkeys(allowed))
 
     def check_redirect_uri(self, redirect_uri: str) -> bool:
-        return isinstance(redirect_uri, str) and redirect_uri in self.redirect_uris
+        return isinstance(redirect_uri, str) and any(
+            redirect_uri_matches(redirect_uri, registered)
+            for registered in self.redirect_uris
+        )
 
     def check_grant_type(self, grant_type: str) -> bool:
         return grant_type == "authorization_code"
@@ -85,223 +84,20 @@ class CIMDClient:
         return True
 
 
-def _is_ip_literal(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-        return True
-    except ValueError:
-        return False
-
-
-def _is_public_ip(raw_ip: str) -> bool:
-    """True only for globally routable unicast addresses (no LAN/loopback/metadata)."""
-    try:
-        addr = ipaddress.ip_address(raw_ip.split("%")[0])
-    except ValueError:
-        return False
-
-    # Unwrap IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1 before checking.
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        addr = addr.ipv4_mapped
-
-    return (
-        addr.is_global
-        and not addr.is_private
-        and not addr.is_loopback
-        and not addr.is_link_local
-        and not addr.is_multicast
-        and not addr.is_reserved
-        and not addr.is_unspecified
-    )
-
-
-def validate_client_id_url(client_id: str) -> ParsedClientURL:
-    """Validate that `client_id` is a canonical, non-root HTTPS URL with a DNS hostname."""
-    if not isinstance(client_id, str) or not client_id or len(client_id) > MAX_CLIENT_ID_LENGTH:
-        raise CIMDError("client_id must be a valid HTTPS URL")
-
-    if any(ch.isspace() for ch in client_id):
-        raise CIMDError("client_id must not contain whitespace")
-
-    parsed = urlsplit(client_id)
-    if parsed.scheme != "https":
-        raise CIMDError("client_id must use the https scheme")
-
-    if parsed.username is not None or parsed.password is not None:
-        raise CIMDError("client_id must not contain userinfo")
-
-    if parsed.fragment:
-        raise CIMDError("client_id must not contain a fragment")
-
-    hostname = (parsed.hostname or "").rstrip(".").lower()
-    if not hostname or "." not in hostname:
-        raise CIMDError("client_id must have a valid public hostname")
-
-    if _is_ip_literal(hostname):
-        raise CIMDError("client_id must use a domain name, not an IP address")
-
-    try:
-        port = parsed.port or 443
-    except ValueError as exc:
-        raise CIMDError("client_id has an invalid port") from exc
-
-    # CIMD draft requires a path component (not the bare origin "/").
-    if not parsed.path or parsed.path == "/":
-        raise CIMDError("client_id must include a path component")
-
-    if any(segment in (".", "..") for segment in parsed.path.split("/")):
-        raise CIMDError("client_id path must not contain dot segments")
-
-    return ParsedClientURL(
-        url=client_id,
-        hostname=hostname,
-        port=port,
-    )
-
-
-def _ips_for_host(hostname: str, port: int, resolver=socket.getaddrinfo) -> list[str]:
-    """
-    Return unique IP strings (IPv4 and IPv6) for `hostname`.
-
-    Python's stdlib has no high-level IPv4+IPv6 DNS lookup: `gethostbyname_ex`
-    is IPv4-only, and `getaddrinfo` returns raw POSIX 5-tuples where element 4
-    is `sockaddr` and `sockaddr[0]` is the IP string.
-    """
-    try:
-        entries = resolver(hostname, port, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise CIMDError("Could not resolve client_id hostname") from exc
-    return list(dict.fromkeys(entry[4][0] for entry in entries))
-
-
-def resolve_public_ips(
-    hostname: str,
-    port: int,
-    *,
-    resolver=socket.getaddrinfo,
-) -> list[str]:
-    """
-    Resolve `hostname` and verify EVERY returned address is globally routable.
-    Raises CIMDError if DNS fails, returns nothing, or includes any private IP.
-    """
-    ips = _ips_for_host(hostname, port, resolver=resolver)
-    if not ips:
-        raise CIMDError("Could not resolve client_id hostname")
-    if not all(_is_public_ip(ip) for ip in ips):
-        raise CIMDError("client_id resolves to a non-public IP address")
-    return ips
-
-
-def _read_bounded(resp: requests.Response, max_bytes: int) -> bytes:
-    """
-    Read at most `max_bytes` from a streamed response; abort if larger.
-
-    A real CIMD file is ~300 bytes, but the URL is caller-controlled: calling
-    `resp.content` would let a malicious host stream gigabytes into RAM and
-    OOM-crash the Gunicorn worker.
-    """
-    chunks: list[bytes] = []
-    total = 0
-    for chunk in resp.iter_content(chunk_size=4096):
-        total += len(chunk)
-        if total > max_bytes:
-            raise CIMDError("Client metadata document exceeds size limit")
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
-def _fetch_bytes(url: str) -> bytes:
-    """Fetch `url` over HTTPS with redirects off, 5s timeout, and 16 KB cap."""
-    try:
-        with requests.get(
-            url,
-            headers={
-                "Accept": "application/json",
-                "User-Agent": "Zeeguu-OAuth/1.0",
-            },
-            allow_redirects=False,
-            timeout=FETCH_TIMEOUT_SECONDS,
-            stream=True,
-        ) as resp:
-            if resp.status_code != 200:
-                raise CIMDError(f"Client metadata fetch returned HTTP {resp.status_code}")
-            return _read_bounded(resp, MAX_DOCUMENT_BYTES)
-    except requests.RequestException as exc:
-        raise CIMDError("Failed to fetch client metadata document") from exc
-
-
-def _is_valid_redirect_uri(uri: str) -> bool:
-    if not isinstance(uri, str) or not uri or len(uri) > MAX_REDIRECT_URI_LENGTH:
-        return False
-    if any(ch.isspace() for ch in uri):
-        return False
-
-    parsed = urlsplit(uri)
-    scheme = parsed.scheme.lower()
-    if not scheme or parsed.fragment:
-        return False
-    if scheme in _FORBIDDEN_REDIRECT_SCHEMES:
-        return False
-    if scheme == "https":
-        return bool(parsed.hostname)
-    if scheme == "http":
-        # OAuth 2.1 allows plain HTTP only for loopback native clients.
-        return (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
-    # Custom native app schemes (e.g. cursor://callback) are allowed.
-    return True
-
-
-def parse_client_metadata(expected_client_id: str, client_domain: str, raw_body: bytes) -> CIMDClient:
-    """Parse and validate a fetched Client ID Metadata Document JSON payload."""
-    if len(raw_body) > MAX_DOCUMENT_BYTES:
-        raise CIMDError("Client metadata document exceeds size limit")
-
-    try:
-        doc = json.loads(raw_body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise CIMDError("Client metadata document is not valid JSON") from exc
-
-    if not isinstance(doc, dict):
-        raise CIMDError("Client metadata document must be a JSON object")
-
-    if doc.get("client_id") != expected_client_id:
-        raise CIMDError("client_id in metadata document does not match URL")
-
-    client_name = doc.get("client_name")
-    if not isinstance(client_name, str) or not client_name.strip():
-        raise CIMDError("Client metadata document must include a non-empty client_name")
-    client_name = client_name.strip()[:MAX_CLIENT_NAME_LENGTH]
-
-    redirect_uris = doc.get("redirect_uris")
-    if not isinstance(redirect_uris, list) or not redirect_uris:
-        raise CIMDError("Client metadata document must include non-empty redirect_uris")
-    if not all(_is_valid_redirect_uri(u) for u in redirect_uris):
-        raise CIMDError("Client metadata document contains an invalid redirect_uri")
-
-    auth_method = doc.get("token_endpoint_auth_method", "none")
-    if auth_method != "none":
-        raise CIMDError("Only public PKCE clients (token_endpoint_auth_method='none') are supported")
-
-    return CIMDClient(
-        client_id=expected_client_id,
-        client_name=client_name,
-        client_domain=client_domain,
-        redirect_uris=tuple(redirect_uris),
-        token_endpoint_auth_method="none",
-    )
-
-
 def fetch_client_metadata(
     client_id: str,
     *,
-    resolver=socket.getaddrinfo,
-    fetcher=_fetch_bytes,
+    resolver: ClientResolver = _default_resolver,
 ) -> CIMDClient:
-    """
-    Validate `client_id`, guard against SSRF, fetch its metadata JSON document,
-    and return a verified `CIMDClient`. Raises `CIMDError` on any violation.
-    """
-    parsed = validate_client_id_url(client_id)
-    resolve_public_ips(parsed.hostname, parsed.port, resolver=resolver)
-    raw_body = fetcher(parsed.url)
-    return parse_client_metadata(parsed.url, parsed.hostname, raw_body)
+    """Fetch and validate a Client ID Metadata Document via `cimdkit`."""
+    if not isinstance(client_id, str) or len(client_id) > MAX_CLIENT_ID_LENGTH:
+        raise CIMDError("client_id must be a valid HTTPS URL")
+
+    metadata = resolver.resolve(client_id)
+    return CIMDClient(
+        client_id=metadata.client_id,
+        client_name=metadata.display_name[:MAX_CLIENT_NAME_LENGTH],
+        client_domain=metadata.host,
+        redirect_uris=metadata.redirect_uris,
+        token_endpoint_auth_method=metadata.token_endpoint_auth_method,
+    )

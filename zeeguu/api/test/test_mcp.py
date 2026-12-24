@@ -5,7 +5,7 @@ from zeeguu.core.model import Language, TranslationService, User
 from zeeguu.core.model.db import db
 from zeeguu.core.model.oauth_app_session import OAuthAppSession
 
-CLAUDE_CLIENT_ID = "https://claude.ai/oauth/client-metadata.json"
+CLAUDE_CLIENT_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 
 
 def _make_token(client, scope="read write"):

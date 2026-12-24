@@ -14,7 +14,7 @@ from zeeguu.core.model.oauth_app_session import OAuthAppSession
 from zeeguu.core.model.oauth_authorization_code import OAuthAuthorizationCode
 from zeeguu.core.model.user import User
 
-CLAUDE_CLIENT_ID = "https://claude.ai/oauth/client-metadata.json"
+CLAUDE_CLIENT_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 CLAUDE_REDIRECT = "https://claude.ai/api/mcp/auth_callback"
 CLAUDE_CLIENT = CIMDClient(
     client_id=CLAUDE_CLIENT_ID,
