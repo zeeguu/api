@@ -159,6 +159,21 @@ def validate_client_id_url(client_id: str) -> ParsedClientURL:
     )
 
 
+def _dns_ips(hostname: str, port: int, resolver=socket.getaddrinfo) -> list[str]:
+    """
+    Return unique IP strings (IPv4 and IPv6) for `hostname`.
+
+    Python's stdlib has no high-level IPv4+IPv6 DNS lookup: `gethostbyname_ex`
+    is IPv4-only, and `getaddrinfo` returns raw POSIX 5-tuples where element 4
+    is `sockaddr` and `sockaddr[0]` is the IP string.
+    """
+    try:
+        entries = resolver(hostname, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise CIMDError("Could not resolve client_id hostname") from exc
+    return list(dict.fromkeys(entry[4][0] for entry in entries))
+
+
 def resolve_public_ips(
     hostname: str,
     port: int,
@@ -169,21 +184,11 @@ def resolve_public_ips(
     Resolve `hostname` and verify EVERY returned address is globally routable.
     Raises CIMDError if DNS fails, returns nothing, or includes any private IP.
     """
-    try:
-        infos = resolver(hostname, port, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise CIMDError("Could not resolve client_id hostname") from exc
-
-    ips: list[str] = []
-    for _family, _socktype, _proto, _canonname, sockaddr in infos:
-        ip = sockaddr[0]
-        if not _is_public_ip(ip):
-            raise CIMDError("client_id resolves to a non-public IP address")
-        if ip not in ips:
-            ips.append(ip)
-
+    ips = _dns_ips(hostname, port, resolver=resolver)
     if not ips:
         raise CIMDError("Could not resolve client_id hostname")
+    if not all(_is_public_ip(ip) for ip in ips):
+        raise CIMDError("client_id resolves to a non-public IP address")
     return ips
 
 
