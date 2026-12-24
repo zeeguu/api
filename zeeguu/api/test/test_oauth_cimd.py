@@ -75,7 +75,7 @@ def test_validate_client_id_url_accepts_valid_https_url():
     parsed = validate_client_id_url(CLAUDE_CLIENT_ID)
     assert parsed.hostname == "claude.ai"
     assert parsed.port == 443
-    assert parsed.request_target == "/oauth/client-metadata.json"
+    assert parsed.url == CLAUDE_CLIENT_ID
 
 
 # --- SSRF IP checks ---
@@ -130,13 +130,11 @@ def test_resolve_public_ips_handles_dns_failure():
 # --- Metadata document validation ---
 
 
-def test_fetch_client_metadata_happy_path_pins_validated_ip():
+def test_fetch_client_metadata_happy_path():
     seen = {}
 
-    def _fake_fetch(parsed, pinned_ip):
-        seen["hostname"] = parsed.hostname
-        seen["target"] = parsed.request_target
-        seen["pinned_ip"] = pinned_ip
+    def _fake_fetch(url):
+        seen["url"] = url
         return _valid_doc()
 
     client = fetch_client_metadata(
@@ -145,11 +143,7 @@ def test_fetch_client_metadata_happy_path_pins_validated_ip():
         fetcher=_fake_fetch,
     )
 
-    assert seen == {
-        "hostname": "claude.ai",
-        "target": "/oauth/client-metadata.json",
-        "pinned_ip": "104.18.32.47",
-    }
+    assert seen == {"url": CLAUDE_CLIENT_ID}
     assert client.client_id == CLAUDE_CLIENT_ID
     assert client.client_name == "Claude"
     assert client.client_domain == "claude.ai"
@@ -227,97 +221,72 @@ def test_client_domain_comes_from_url_not_json_name():
     client = fetch_client_metadata(
         evil_url,
         resolver=_fake_resolver("93.184.216.34"),
-        fetcher=lambda parsed, ip: body,
+        fetcher=lambda url: body,
     )
     assert client.client_name == "Claude"
     assert client.client_domain == "evil.example"
 
 
-# --- Pinned HTTPS fetcher behavior (redirects, size cap, TLS SNI) ---
+# --- HTTPS fetcher behavior (redirects, size cap, timeout) ---
 
 
 class _FakeResponse:
-    def __init__(self, status=200, chunks=(b"{}",), headers=None):
-        self.status = status
+    def __init__(self, status_code=200, chunks=(b"{}",), headers=None):
+        self.status_code = status_code
         self._chunks = chunks
         self.headers = headers or {}
-        self.released = False
 
-    def stream(self, amt):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def iter_content(self, chunk_size=4096):
         yield from self._chunks
 
-    def release_conn(self):
-        self.released = True
 
-
-def test_fetch_bytes_pinned_disables_redirects_and_sets_sni(monkeypatch):
+def test_fetch_bytes_disables_redirects_and_streams(monkeypatch):
     from zeeguu.api.oauth import cimd
 
     captured = {}
 
-    class _FakePool:
-        def __init__(self, **kwargs):
-            captured["pool_kwargs"] = kwargs
-            self.closed = False
+    def _fake_get(url, **kwargs):
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return _FakeResponse(status_code=200, chunks=(_valid_doc(),))
 
-        def request(self, method, target, **kwargs):
-            captured["req_args"] = (method, target, kwargs)
-            return _FakeResponse(status=200, chunks=(_valid_doc(),))
-
-        def close(self):
-            self.closed = True
-
-    monkeypatch.setattr(cimd.urllib3, "HTTPSConnectionPool", _FakePool)
-    parsed = validate_client_id_url(CLAUDE_CLIENT_ID)
-    body = cimd._fetch_bytes_pinned(parsed, "104.18.32.47")
+    monkeypatch.setattr(cimd.requests, "get", _fake_get)
+    body = cimd._fetch_bytes(CLAUDE_CLIENT_ID)
 
     assert json.loads(body)["client_name"] == "Claude"
-    assert captured["pool_kwargs"]["host"] == "104.18.32.47"
-    assert captured["pool_kwargs"]["assert_hostname"] == "claude.ai"
-    assert captured["pool_kwargs"]["server_hostname"] == "claude.ai"
-    assert captured["pool_kwargs"]["cert_reqs"] == "CERT_REQUIRED"
-    method, target, req_kwargs = captured["req_args"]
-    assert method == "GET"
-    assert target == "/oauth/client-metadata.json"
-    assert req_kwargs["headers"]["Host"] == "claude.ai"
-    assert req_kwargs["redirect"] is False
-    assert req_kwargs["retries"] is False
+    assert captured["url"] == CLAUDE_CLIENT_ID
+    assert captured["kwargs"]["allow_redirects"] is False
+    assert captured["kwargs"]["stream"] is True
+    assert captured["kwargs"]["timeout"] == cimd.FETCH_TIMEOUT_SECONDS
 
 
-def test_fetch_bytes_pinned_rejects_redirect_status(monkeypatch):
+def test_fetch_bytes_rejects_redirect_status(monkeypatch):
     from zeeguu.api.oauth import cimd
 
-    class _FakePool:
-        def __init__(self, **kwargs):
-            pass
-
-        def request(self, *args, **kwargs):
-            return _FakeResponse(status=302, headers={"Location": "http://127.0.0.1/"})
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(cimd.urllib3, "HTTPSConnectionPool", _FakePool)
-    parsed = validate_client_id_url(CLAUDE_CLIENT_ID)
+    monkeypatch.setattr(
+        cimd.requests,
+        "get",
+        lambda url, **kwargs: _FakeResponse(
+            status_code=302, headers={"Location": "http://127.0.0.1/"}
+        ),
+    )
     with pytest.raises(CIMDError, match="HTTP 302"):
-        cimd._fetch_bytes_pinned(parsed, "104.18.32.47")
+        cimd._fetch_bytes(CLAUDE_CLIENT_ID)
 
 
-def test_fetch_bytes_pinned_aborts_streaming_over_size_limit(monkeypatch):
+def test_fetch_bytes_aborts_streaming_over_size_limit(monkeypatch):
     from zeeguu.api.oauth import cimd
 
-    class _FakePool:
-        def __init__(self, **kwargs):
-            pass
-
-        def request(self, *args, **kwargs):
-            # Stream 5 chunks of 4 KB = 20 KB > 16 KB limit without Content-Length
-            return _FakeResponse(status=200, chunks=(b"a" * 4096,) * 5)
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(cimd.urllib3, "HTTPSConnectionPool", _FakePool)
-    parsed = validate_client_id_url(CLAUDE_CLIENT_ID)
+    monkeypatch.setattr(
+        cimd.requests,
+        "get",
+        lambda url, **kwargs: _FakeResponse(status_code=200, chunks=(b"a" * 4096,) * 5),
+    )
     with pytest.raises(CIMDError, match="size limit"):
-        cimd._fetch_bytes_pinned(parsed, "104.18.32.47")
+        cimd._fetch_bytes(CLAUDE_CLIENT_ID)

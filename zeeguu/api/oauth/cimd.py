@@ -5,13 +5,11 @@ In MCP's OAuth 2.1 flow, a client identifies itself with an HTTPS URL pointing
 to a small JSON document (draft-ietf-oauth-client-id-metadata-document-00).
 Because that URL comes from an untrusted query parameter, every fetch must:
   1. Require a canonical HTTPS URL with a real hostname and a non-root path.
-  2. Resolve DNS once and reject any non-public IP (loopback, LAN, link-local,
+  2. Resolve DNS and reject any non-public IP (loopback, LAN, link-local,
      cloud metadata, IPv4-mapped IPv6, etc.).
-  3. Connect directly to the validated IP (preventing DNS rebinding) with full
-     TLS SNI and certificate hostname verification, and with redirects off.
-  4. Enforce tight timeout and body-size caps so a slow or huge host cannot
-     tie up a Gunicorn worker.
-  5. Validate the returned metadata (exact `client_id` match, valid
+  3. Fetch over HTTPS with redirects disabled and tight timeout / size caps so
+     a slow, redirecting, or huge host cannot abuse or hang a Gunicorn worker.
+  4. Validate the returned metadata (exact `client_id` match, valid
      `redirect_uris`, public PKCE auth method).
 """
 
@@ -21,8 +19,7 @@ import json
 import socket
 from urllib.parse import urlsplit
 
-import certifi
-import urllib3
+import requests
 
 from zeeguu.core.model.oauth_app_session import VALID_SCOPES
 
@@ -43,9 +40,8 @@ class CIMDError(ValueError):
 @dataclass(frozen=True)
 class ParsedClientURL:
     url: str  # original client_id URL string
-    hostname: str  # lowercase DNS hostname (used for SNI, TLS cert check, consent screen)
+    hostname: str  # lowercase DNS hostname (verified public and shown on consent screen)
     port: int  # TCP port (default 443)
-    request_target: str  # path + optional query string sent in the HTTP request
 
 
 @dataclass(frozen=True)
@@ -156,12 +152,10 @@ def validate_client_id_url(client_id: str) -> ParsedClientURL:
     if any(segment in (".", "..") for segment in parsed.path.split("/")):
         raise CIMDError("client_id path must not contain dot segments")
 
-    request_target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
     return ParsedClientURL(
         url=client_id,
         hostname=hostname,
         port=port,
-        request_target=request_target,
     )
 
 
@@ -193,67 +187,45 @@ def resolve_public_ips(
     return ips
 
 
-def _fetch_bytes_pinned(parsed: ParsedClientURL, pinned_ip: str) -> bytes:
+def _fetch_bytes(url: str) -> bytes:
     """
-    Fetch the metadata URL by connecting directly to `pinned_ip` while sending
-    the original hostname for TLS SNI, certificate validation, and HTTP Host.
-    Redirects are disabled and body size is strictly bounded.
+    Fetch the metadata URL over HTTPS with redirects disabled, a tight timeout,
+    and a strict 16 KB streaming cap.
     """
-    host_header = (
-        parsed.hostname if parsed.port == 443 else f"{parsed.hostname}:{parsed.port}"
-    )
-    pool = urllib3.HTTPSConnectionPool(
-        host=pinned_ip,
-        port=parsed.port,
-        cert_reqs="CERT_REQUIRED",
-        ca_certs=certifi.where(),
-        assert_hostname=parsed.hostname,
-        server_hostname=parsed.hostname,
-    )
-    resp = None
     try:
-        resp = pool.request(
-            "GET",
-            parsed.request_target,
+        with requests.get(
+            url,
             headers={
-                "Host": host_header,
                 "Accept": "application/json",
                 "User-Agent": "Zeeguu-OAuth/1.0",
             },
-            redirect=False,
-            retries=False,
-            timeout=urllib3.Timeout(
-                connect=FETCH_TIMEOUT_SECONDS, read=FETCH_TIMEOUT_SECONDS
-            ),
-            preload_content=False,
-        )
-        if resp.status != 200:
-            raise CIMDError(f"Client metadata fetch returned HTTP {resp.status}")
+            allow_redirects=False,
+            timeout=FETCH_TIMEOUT_SECONDS,
+            stream=True,
+        ) as resp:
+            if resp.status_code != 200:
+                raise CIMDError(f"Client metadata fetch returned HTTP {resp.status_code}")
 
-        content_length = resp.headers.get("Content-Length")
-        if content_length is not None:
-            try:
-                if int(content_length) > MAX_DOCUMENT_BYTES:
+            content_length = resp.headers.get("Content-Length")
+            if content_length is not None:
+                try:
+                    if int(content_length) > MAX_DOCUMENT_BYTES:
+                        raise CIMDError("Client metadata document exceeds size limit")
+                except ValueError:
+                    pass
+
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in resp.iter_content(chunk_size=4096):
+                total += len(chunk)
+                if total > MAX_DOCUMENT_BYTES:
                     raise CIMDError("Client metadata document exceeds size limit")
-            except ValueError:
-                pass
-
-        chunks: list[bytes] = []
-        total = 0
-        for chunk in resp.stream(4096):
-            total += len(chunk)
-            if total > MAX_DOCUMENT_BYTES:
-                raise CIMDError("Client metadata document exceeds size limit")
-            chunks.append(chunk)
-        return b"".join(chunks)
+                chunks.append(chunk)
+            return b"".join(chunks)
     except CIMDError:
         raise
-    except urllib3.exceptions.HTTPError as exc:
+    except requests.RequestException as exc:
         raise CIMDError("Failed to fetch client metadata document") from exc
-    finally:
-        if resp is not None:
-            resp.release_conn()
-        pool.close()
 
 
 def _is_valid_redirect_uri(uri: str) -> bool:
@@ -321,13 +293,13 @@ def fetch_client_metadata(
     client_id: str,
     *,
     resolver=socket.getaddrinfo,
-    fetcher=_fetch_bytes_pinned,
+    fetcher=_fetch_bytes,
 ) -> CIMDClient:
     """
     Validate `client_id`, guard against SSRF, fetch its metadata JSON document,
     and return a verified `CIMDClient`. Raises `CIMDError` on any violation.
     """
     parsed = validate_client_id_url(client_id)
-    public_ips = resolve_public_ips(parsed.hostname, parsed.port, resolver=resolver)
-    raw_body = fetcher(parsed, public_ips[0])
+    resolve_public_ips(parsed.hostname, parsed.port, resolver=resolver)
+    raw_body = fetcher(parsed.url)
     return parse_client_metadata(parsed.url, parsed.hostname, raw_body)
