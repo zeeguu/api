@@ -24,6 +24,8 @@ from .short_text import ShortText, ShortTextTranslation, UserShortText
 
 from .user_preference import UserPreference
 from .session import Session
+from .oauth_app_session import OAuthAppSession
+from .oauth_authorization_code import OAuthAuthorizationCode
 from .unique_code import UniqueCode
 from .onboarding_message import OnboardingMessage
 from .user_onboarding_message import UserOnboardingMessage

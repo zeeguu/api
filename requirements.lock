@@ -3,6 +3,7 @@ anthropic==1.17.0         # via -r requirements.txt
 anyio==4.16.0             # via anthropic, httpx2
 apimux @ git+https://github.com/zeeguu/apimux.git@4a0f28921615d713d976af1d2078efca5c51a4bd#egg=apimux  # via -r requirements.txt
 apscheduler==3.10.4       # via flask-monitoringdashboard
+authlib==1.9.12           # via -r requirements.txt
 azure-ai-translation-text==1.0.1  # via python-translators, -r requirements.txt
 azure-cognitiveservices-speech==1.40.0  # via -r requirements.txt
 azure-core==1.41.0        # via azure-ai-translation-text, python-translators
@@ -20,7 +21,7 @@ colorhash==3.0.0          # via flask-monitoringdashboard
 configobj==5.0.9          # via python-translators, wordstats
 configparser==7.3.0       # via flask-monitoringdashboard
 contourpy==1.3.3          # via matplotlib
-cryptography==50.0.2      # via google-auth, -r requirements.txt
+cryptography==50.0.2      # via authlib, google-auth, joserfc, -r requirements.txt
 cssselect==1.6.0          # via newspaper3k, premailer
 cssutils==2.15.0          # via premailer
 cycler==0.12.1            # via matplotlib
@@ -67,6 +68,7 @@ jieba3k==0.35.1           # via newspaper3k
 jinja2==3.1.6             # via flask, flask-monitoringdashboard, -r requirements.txt
 jiter==0.19.0             # via anthropic
 joblib==1.6.0             # via nltk, scikit-learn
+joserfc==1.8.0            # via authlib
 kiwisolver==1.5.1         # via matplotlib
 langcodes==3.5.1          # via wordfreq
 langdetect==1.0.9         # via -r requirements.txt

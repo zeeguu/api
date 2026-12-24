@@ -385,6 +385,17 @@ RATE_LIMITS = {
     "endpoints.generate_daily_lesson": Limit(
         "20 per day", key="user", anon_rate="1 per day", label="daily audio lessons"
     ),
+
+    # --- OAuth 2.1 (MCP connectors) -----------------------------------------
+    # authorize_info and authorize fetch remote CIMD documents (outbound HTTPS),
+    # so cap them per user; issue_token is server-to-server from LLM hosts
+    # (no Zeeguu session), so cap per IP as a backstop.
+    "oauth.authorize_info": Limit("60 per minute;300 per hour", key="user"),
+    "oauth.authorize": Limit("30 per minute;150 per hour", key="user"),
+    "oauth.issue_token": Limit("120 per minute;1000 per hour", key="ip"),
+    # MCP calls arrive from shared LLM host IPs (e.g. Anthropic), so key on the
+    # OAuth token's user account (ADR 034) rather than the caller's IP.
+    "mcp.mcp_endpoint": Limit("120 per minute;1000 per hour", key="oauth_user"),
 }
 
 
@@ -533,6 +544,14 @@ def _is_anonymous_request():
     """Whether the request comes from an anonymous (guest) account."""
     session = _request_session()
     return bool(session and session.user and session.user.is_anonymous())
+
+
+def _oauth_user_key():
+    """Rate-limit key for OAuth Bearer endpoints: bucket by the token's user_id."""
+    from zeeguu.api.oauth.token_auth import resolve_oauth_token
+
+    principal = resolve_oauth_token(touch=False)
+    return f"oauth-user:{principal.user_id}" if principal else get_remote_address()
 
 
 def _global_key():
@@ -704,6 +723,7 @@ def apply_rate_limits_to_endpoints(app):
         "global": _global_key,
         "session": _session_key,
         "user": _user_key,
+        "oauth_user": _oauth_user_key,
         "target_email": _target_email_key,
         "form_email": _form_email_key,
         "target_account": _target_account_key,

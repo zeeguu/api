@@ -68,6 +68,37 @@ def test_other_sessions_end_and_this_one_stays(client):
     assert _is_valid(client, client.session)
 
 
+def test_change_password_revokes_oauth_app_sessions_and_codes(client):
+    from zeeguu.core.model import OAuthAppSession, OAuthAuthorizationCode
+
+    user = User.find(client.email)
+    app_session, raw_token = OAuthAppSession.create(
+        user_id=user.id,
+        client_id="https://claude.ai/oauth/client-metadata.json",
+        client_name="Claude",
+        scope="read write",
+    )
+    auth_code, raw_code = OAuthAuthorizationCode.create(
+        user_id=user.id,
+        client_id="https://claude.ai/oauth/client-metadata.json",
+        client_name="Claude",
+        redirect_uri="https://claude.ai/api/mcp/auth_callback",
+        scope="read write",
+        code_challenge="challenge",
+    )
+    db.session.add_all([app_session, auth_code])
+    db.session.commit()
+
+    assert _change(client).status_code == 200
+    assert OAuthAppSession.find_active(raw_token) is None
+    assert (
+        OAuthAuthorizationCode.find_by_code(
+            raw_code, "https://claude.ai/oauth/client-metadata.json"
+        )
+        is None
+    )
+
+
 def test_unverified_user_can_change_it(client):
     # Whoever never got the verification mail likely can't get a reset code either.
     user = User.find(client.email)

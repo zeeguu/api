@@ -97,8 +97,10 @@ POLICIES = {
     ("user_cohort_map", "user_id"): MOVE_DEDUP,
     ("teacher", "user_id"): MOVE_DEDUP,
     ("teacher_cohort_map", "user_id"): MOVE_DEDUP,
-    # Login sessions: deleting them logs the source out everywhere.
+    # Login sessions & OAuth app tokens: deleting them logs the source out everywhere.
     ("session", "user_id"): DELETE,
+    ("oauth_app_session", "user_id"): DELETE,
+    ("oauth_authorization_code", "user_id"): DELETE,
     ("user_word", "user_id"): SPECIAL,
     ("friendship", "user_a_id"): SPECIAL,
     ("friendship", "user_b_id"): SPECIAL,

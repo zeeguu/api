@@ -1,0 +1,254 @@
+"""
+MCP tool definitions and handlers wrapping Zeeguu core operations directly.
+
+First version ships two tools:
+  - `add_word`      (scope: write) -> `add_word_to_study()`
+  - `get_due_words` (scope: read)  -> `BasicSRSchedule.user_words_to_study()`
+"""
+
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from zeeguu.api.oauth.token_auth import OAuthPrincipal
+from zeeguu.api.utils.input_limits import MAX_PHRASE_CHARS
+from zeeguu.core.bookmark_operations.add_word_to_study import (
+    WordNotInContext,
+    add_word_to_study,
+)
+from zeeguu.core.model import Language, User
+from zeeguu.core.model.db import db
+from zeeguu.core.word_scheduling import BasicSRSchedule
+
+DEFAULT_DUE_WORDS_LIMIT = 10
+MAX_DUE_WORDS_LIMIT = 30
+MAX_CONTEXT_CHARS = 2000
+
+
+class ToolInputError(ValueError):
+    """Raised when a tool call has invalid or missing arguments."""
+
+
+@dataclass(frozen=True)
+class MCPTool:
+    """Declarative MCP tool entry."""
+
+    name: str  # tool name exposed in tools/list and tools/call
+    description: str  # prompt-visible guidance for the LLM
+    required_scope: str  # OAuth scope needed ("read" or "write")
+    input_schema: dict[str, Any]  # JSON Schema for arguments
+    annotations: dict[str, Any]  # MCP safety/behavior hints
+    handler: Callable[[User, OAuthPrincipal, dict[str, Any]], dict[str, Any]]
+
+
+def _handle_add_word(
+    user: User,
+    principal: OAuthPrincipal,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    word = str(arguments.get("word") or "").strip()
+    translation = str(arguments.get("translation") or "").strip()
+    context = str(arguments.get("context") or "").strip()
+
+    if not word:
+        raise ToolInputError("'word' is required and must be non-empty.")
+    if not translation:
+        raise ToolInputError("'translation' is required and must be non-empty.")
+    if len(word) > MAX_PHRASE_CHARS:
+        raise ToolInputError(f"'word' must be at most {MAX_PHRASE_CHARS} characters.")
+    if len(translation) > MAX_PHRASE_CHARS:
+        raise ToolInputError(
+            f"'translation' must be at most {MAX_PHRASE_CHARS} characters."
+        )
+    if len(context) > MAX_CONTEXT_CHARS:
+        raise ToolInputError(
+            f"'context' must be at most {MAX_CONTEXT_CHARS} characters."
+        )
+
+    from_lang_code = str(arguments.get("from_lang") or "").strip().lower()
+    to_lang_code = str(arguments.get("to_lang") or "").strip().lower()
+
+    if not from_lang_code:
+        if not user.learned_language:
+            raise ToolInputError(
+                "'from_lang' was omitted and the user has no learned language configured."
+            )
+        from_lang_code = user.learned_language.code
+    if not to_lang_code:
+        if not user.native_language:
+            raise ToolInputError(
+                "'to_lang' was omitted and the user has no native language configured."
+            )
+        to_lang_code = user.native_language.code
+
+    if not Language.find(from_lang_code):
+        raise ToolInputError(f"Unsupported 'from_lang' language code: {from_lang_code!r}.")
+    if not Language.find(to_lang_code):
+        raise ToolInputError(f"Unsupported 'to_lang' language code: {to_lang_code!r}.")
+
+    service_label = f"MCP ({principal.client_name})"[:50]
+
+    # Try the supplied context first; if `word` does not occur literally once
+    # inside it (e.g. inflected form or repeated word), fall back to `word`
+    # itself so adding still succeeds, matching /add_word_to_learning.
+    candidates = list(dict.fromkeys([c for c in (context, word) if c]))
+    bookmark = user_word = schedule = None
+    last_error = None
+    for candidate_context in candidates:
+        try:
+            bookmark, user_word, schedule = add_word_to_study(
+                db.session,
+                user,
+                word,
+                translation,
+                from_lang_code,
+                to_lang_code,
+                candidate_context,
+                translation_service=service_label,
+            )
+            break
+        except WordNotInContext as exc:
+            last_error = exc
+    else:
+        raise ToolInputError(
+            f"Could not place '{word}' in context: {last_error.message if last_error else 'unknown error'}"
+        )
+
+    db.session.commit()
+
+    return {
+        "user_word_id": user_word.id,
+        "word": user_word.meaning.origin.content,
+        "translation": user_word.meaning.translation.content,
+        "context": bookmark.get_context() if bookmark else word,
+        "from_lang": user_word.meaning.origin.language.code,
+        "to_lang": user_word.meaning.translation.language.code,
+        "scheduled": schedule is not None,
+        "level": user_word.level or 1,
+    }
+
+
+def _handle_get_due_words(
+    user: User,
+    principal: OAuthPrincipal,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    raw_limit = arguments.get("limit", DEFAULT_DUE_WORDS_LIMIT)
+    try:
+        limit = int(raw_limit)
+    except (TypeError, ValueError) as exc:
+        raise ToolInputError("'limit' must be an integer.") from exc
+
+    if limit < 1:
+        raise ToolInputError("'limit' must be at least 1.")
+    limit = min(limit, MAX_DUE_WORDS_LIMIT)
+
+    due_user_words = BasicSRSchedule.user_words_to_study(user)
+    words = []
+    for uw in due_user_words[:limit]:
+        bm = uw.preferred_bookmark
+        words.append(
+            {
+                "user_word_id": uw.id,
+                "word": uw.meaning.origin.content,
+                "translation": uw.meaning.translation.content,
+                "context": bm.get_context() if bm else "",
+                "from_lang": uw.meaning.origin.language.code,
+                "to_lang": uw.meaning.translation.language.code,
+                "level": uw.level or 0,
+            }
+        )
+
+    return {
+        "learned_language": user.learned_language.code if user.learned_language else None,
+        "native_language": user.native_language.code if user.native_language else None,
+        "total_due": len(due_user_words),
+        "words": words,
+    }
+
+
+TOOLS: tuple[MCPTool, ...] = (
+    MCPTool(
+        name="add_word",
+        description=(
+            "Save a word or multi-word expression to the learner's Zeeguu study list "
+            "and schedule it for spaced-repetition practice. Defaults from_lang and "
+            "to_lang to the learner's active Zeeguu languages when omitted."
+        ),
+        required_scope="write",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "word": {
+                    "type": "string",
+                    "description": "The word or expression to learn (e.g. 'Man skal ikke skue hunden på hårene').",
+                },
+                "translation": {
+                    "type": "string",
+                    "description": "Translation in the learner's native language.",
+                },
+                "context": {
+                    "type": "string",
+                    "description": "Optional example sentence containing the exact word or expression.",
+                },
+                "from_lang": {
+                    "type": "string",
+                    "description": "Optional ISO 639-1 code of the language being learned (e.g. 'da', 'de', 'fr'). Defaults to the learner's current Zeeguu language.",
+                },
+                "to_lang": {
+                    "type": "string",
+                    "description": "Optional ISO 639-1 code of the translation language (e.g. 'en'). Defaults to the learner's native language.",
+                },
+            },
+            "required": ["word", "translation"],
+        },
+        annotations={
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+        handler=_handle_add_word,
+    ),
+    MCPTool(
+        name="get_due_words",
+        description=(
+            "Fetch the learner's Zeeguu words and expressions currently due for "
+            "spaced-repetition practice, ordered by priority, along with their "
+            "translations, example contexts, and current learning level."
+        ),
+        required_scope="read",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_DUE_WORDS_LIMIT,
+                    "default": DEFAULT_DUE_WORDS_LIMIT,
+                    "description": "Maximum number of due words to return (default 10, max 30).",
+                },
+            },
+        },
+        annotations={
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        handler=_handle_get_due_words,
+    ),
+)
+
+TOOLS_BY_NAME: dict[str, MCPTool] = {tool.name: tool for tool in TOOLS}
+
+
+def tool_descriptors() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": tool.name,
+            "description": tool.description,
+            "inputSchema": tool.input_schema,
+            "annotations": tool.annotations,
+        }
+        for tool in TOOLS
+    ]

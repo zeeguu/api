@@ -66,12 +66,15 @@ def force_user_to_relog(session_object, reason: str = ""):
 
 def end_other_sessions(user, keep_session_uuid: str = None):
     """
-    Log the user out everywhere except keep_session_uuid. Call it whenever the
-    password changes. The caller commits.
+    Log the user out everywhere except keep_session_uuid, and revoke all
+    connected OAuth app sessions and pending authorization codes. Call it
+    whenever the password changes. The caller commits.
     """
-    from zeeguu.core.model import Session
+    from zeeguu.core.model import OAuthAppSession, OAuthAuthorizationCode, Session
     from zeeguu.api.utils.route_wrappers import evict_from_session_cache
 
     ended = Session.delete_all_for_user(user.id, except_uuid=keep_session_uuid)
     evict_from_session_cache(ended)
+    OAuthAppSession.delete_all_for_user(user.id)
+    OAuthAuthorizationCode.delete_all_for_user(user.id)
     return ended
