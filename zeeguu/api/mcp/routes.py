@@ -32,7 +32,11 @@ DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 SERVER_INSTRUCTIONS = (
     "Zeeguu holds the learner's vocabulary and spaced-repetition schedule. "
     "Use get_due_words to retrieve words due for practice or voice drills, "
-    "and add_word when the learner wants to save a new word or expression."
+    "add_word when the learner wants to save a new word or expression, and "
+    "report_practice to record each practice outcome (per word or batched at "
+    "the end of a short round) so Zeeguu's scheduler stays in sync. Set "
+    "mode='production' when the learner produced the foreign word and "
+    "mode='recognition' when they translated or recognized it."
 )
 
 

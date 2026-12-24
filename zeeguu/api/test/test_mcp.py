@@ -1,9 +1,18 @@
 import json
 
 from zeeguu.api.test.fixtures import logged_in_client as client
-from zeeguu.core.model import Language, TranslationService, User
+from zeeguu.core.model import (
+    Exercise,
+    ExerciseSource,
+    Language,
+    TranslationService,
+    User,
+    UserWord,
+)
 from zeeguu.core.model.db import db
 from zeeguu.core.model.oauth_app_session import OAuthAppSession
+from zeeguu.core.model.user_word import StudyChoice
+from zeeguu.core.word_scheduling import BasicSRSchedule
 
 CLAUDE_CLIENT_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 
@@ -69,9 +78,10 @@ def test_mcp_initialize_notification_ping_and_list_tools(client):
     listed = _rpc(client, token, "tools/list", req_id=3)
     assert listed.status_code == 200
     tools = {t["name"]: t for t in listed.get_json()["result"]["tools"]}
-    assert set(tools.keys()) == {"add_word", "get_due_words"}
+    assert set(tools.keys()) == {"add_word", "get_due_words", "report_practice"}
     assert tools["get_due_words"]["annotations"]["readOnlyHint"] is True
     assert tools["add_word"]["annotations"]["readOnlyHint"] is False
+    assert tools["report_practice"]["annotations"]["readOnlyHint"] is False
 
 
 def test_mcp_unknown_method_and_invalid_body(client):
@@ -228,3 +238,245 @@ def test_mcp_enforces_read_and_write_scopes(client):
     assert denied_read.status_code == 403
     assert 'error="insufficient_scope"' in denied_read.headers["WWW-Authenticate"]
     assert 'scope="read"' in denied_read.headers["WWW-Authenticate"]
+
+    # read-only token cannot call report_practice
+    denied_report = _rpc(
+        client,
+        read_token,
+        "tools/call",
+        {
+            "name": "report_practice",
+            "arguments": {"results": [{"user_word_id": 1, "outcome": "correct"}]},
+        },
+        req_id=22,
+    )
+    assert denied_report.status_code == 403
+    assert 'error="insufficient_scope"' in denied_report.headers["WWW-Authenticate"]
+    assert 'scope="write"' in denied_report.headers["WWW-Authenticate"]
+
+
+# --- report_practice ---
+
+
+def _add_word_via_mcp(client, token, word, translation, context=""):
+    resp = _rpc(
+        client,
+        token,
+        "tools/call",
+        {
+            "name": "add_word",
+            "arguments": {
+                "word": word,
+                "translation": translation,
+                "context": context or word,
+            },
+        },
+        req_id=30,
+    )
+    assert resp.status_code == 200
+    result = resp.get_json()["result"]
+    assert result["isError"] is False
+    return result["structuredContent"]["user_word_id"]
+
+
+def test_report_practice_records_batch_outcomes_and_modes(client):
+    user = User.find(client.email)
+    user.learned_language = Language.find_or_create("da")
+    user.native_language = Language.find_or_create("en")
+    db.session.commit()
+
+    token = _make_token(client, scope="read write")
+    uw_correct = _add_word_via_mcp(client, token, "cykel", "bicycle")
+    uw_hint = _add_word_via_mcp(client, token, "tog", "train")
+    uw_wrong = _add_word_via_mcp(client, token, "fly", "airplane")
+    uw_easy = _add_word_via_mcp(client, token, "hus", "house")
+
+    resp = _rpc(
+        client,
+        token,
+        "tools/call",
+        {
+            "name": "report_practice",
+            "arguments": {
+                "results": [
+                    {"user_word_id": uw_correct, "outcome": "correct"},
+                    {
+                        "user_word_id": uw_hint,
+                        "outcome": "correct_with_hint",
+                        "mode": "recognition",
+                    },
+                    {"user_word_id": uw_wrong, "outcome": "wrong", "mode": "production"},
+                    {"user_word_id": uw_easy, "outcome": "too_easy"},
+                ]
+            },
+        },
+        req_id=31,
+    )
+    assert resp.status_code == 200
+    result = resp.get_json()["result"]
+    assert result["isError"] is False
+
+    body = result["structuredContent"]
+    assert body["recorded_count"] == 4
+    by_id = {r["user_word_id"]: r for r in body["results"]}
+    assert by_id[uw_correct]["recorded"] is True
+    assert by_id[uw_hint]["recorded"] is True
+    assert by_id[uw_wrong]["recorded"] is True
+    assert by_id[uw_easy]["recorded"] is True
+    assert by_id[uw_easy]["fit_for_study"] is False
+
+    # Verify Exercise rows recorded with the right sources, outcomes, and no context bookmark
+    ex_correct = Exercise.query.filter_by(user_word_id=uw_correct).one()
+    assert ex_correct.source.source == ExerciseSource.MCP_PRODUCTION
+    assert ex_correct.outcome.outcome == "C"
+    assert ex_correct.bookmark_id is None
+
+    ex_hint = Exercise.query.filter_by(user_word_id=uw_hint).one()
+    assert ex_hint.source.source == ExerciseSource.MCP_RECOGNITION
+    assert ex_hint.outcome.outcome == "HC"
+    assert ex_hint.bookmark_id is None
+
+    ex_wrong = Exercise.query.filter_by(user_word_id=uw_wrong).one()
+    assert ex_wrong.source.source == ExerciseSource.MCP_PRODUCTION
+    assert ex_wrong.outcome.outcome == "W"
+
+    # too_easy removes from schedule and marks as known
+    easy_uw = UserWord.query.get(uw_easy)
+    assert easy_uw.study_choice == StudyChoice.KNOWN
+    assert BasicSRSchedule.find_by_user_word(easy_uw) is None
+
+
+def test_report_practice_production_graduates_level_4_word(client):
+    user = User.find(client.email)
+    user.learned_language = Language.find_or_create("da")
+    user.native_language = Language.find_or_create("en")
+    db.session.commit()
+
+    token = _make_token(client, scope="read write")
+    uw_id = _add_word_via_mcp(client, token, "bro", "bridge")
+
+    uw = UserWord.query.get(uw_id)
+    uw.level = 4
+    scheduler_cls = uw.get_scheduler()
+    sched = scheduler_cls.find_by_user_word(uw)
+    sched.cooling_interval = sched.get_max_interval()
+    db.session.commit()
+
+    # Recognition at level 4 must NOT graduate the word to learned
+    rec_resp = _rpc(
+        client,
+        token,
+        "tools/call",
+        {
+            "name": "report_practice",
+            "arguments": {
+                "results": [
+                    {"user_word_id": uw_id, "outcome": "correct", "mode": "recognition"}
+                ]
+            },
+        },
+        req_id=32,
+    )
+    assert rec_resp.status_code == 200
+    assert rec_resp.get_json()["result"]["structuredContent"]["results"][0]["learned"] is False
+
+    # Make it due again and answer with production -> graduates to learned
+    sched = scheduler_cls.find_by_user_word(UserWord.query.get(uw_id))
+    from datetime import datetime, timedelta
+
+    sched.next_practice_time = datetime.now() - timedelta(days=1)
+    sched.cooling_interval = sched.get_max_interval()
+    db.session.commit()
+
+    prod_resp = _rpc(
+        client,
+        token,
+        "tools/call",
+        {
+            "name": "report_practice",
+            "arguments": {
+                "results": [
+                    {"user_word_id": uw_id, "outcome": "correct", "mode": "production"}
+                ]
+            },
+        },
+        req_id=33,
+    )
+    assert prod_resp.status_code == 200
+    prod_item = prod_resp.get_json()["result"]["structuredContent"]["results"][0]
+    assert prod_item["learned"] is True
+
+
+def test_report_practice_hides_foreign_word_and_rejects_bad_input(client):
+    user = User.find(client.email)
+    user.learned_language = Language.find_or_create("da")
+    user.native_language = Language.find_or_create("en")
+    db.session.commit()
+
+    # Create a second user with their own word
+    other = User(
+        "other-mcp-user@example.com",
+        "Other",
+        "secretpass",
+        "other_mcp_user",
+        learned_language=user.learned_language,
+        native_language=user.native_language,
+    )
+    db.session.add(other)
+    db.session.commit()
+    other_row, other_token = OAuthAppSession.create(
+        user_id=other.id,
+        client_id=CLAUDE_CLIENT_ID,
+        client_name="Claude",
+        scope="read write",
+    )
+    db.session.add(other_row)
+    db.session.commit()
+    other_uw_id = _add_word_via_mcp(client, other_token, "sol", "sun")
+
+    # First user tries to report practice on second user's word -> "Word not found"
+    token = _make_token(client, scope="read write")
+    resp = _rpc(
+        client,
+        token,
+        "tools/call",
+        {
+            "name": "report_practice",
+            "arguments": {
+                "results": [
+                    {"user_word_id": other_uw_id, "outcome": "correct"},
+                    {"user_word_id": 999999, "outcome": "correct"},
+                ]
+            },
+        },
+        req_id=34,
+    )
+    assert resp.status_code == 200
+    body = resp.get_json()["result"]["structuredContent"]
+    assert body["recorded_count"] == 0
+    assert body["results"][0] == {
+        "user_word_id": other_uw_id,
+        "recorded": False,
+        "error": "Word not found",
+    }
+    assert body["results"][1] == {
+        "user_word_id": 999999,
+        "recorded": False,
+        "error": "Word not found",
+    }
+    assert Exercise.query.filter_by(user_word_id=other_uw_id).count() == 0
+
+    # Invalid outcome returns MCP tool error without mutating anything
+    bad = _rpc(
+        client,
+        token,
+        "tools/call",
+        {
+            "name": "report_practice",
+            "arguments": {"results": [{"user_word_id": 1, "outcome": "kinda"}]},
+        },
+        req_id=35,
+    )
+    assert bad.status_code == 200
+    assert bad.get_json()["result"]["isError"] is True
+    assert "outcome" in bad.get_json()["result"]["content"][0]["text"]

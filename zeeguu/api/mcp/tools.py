@@ -1,9 +1,10 @@
 """
 MCP tool definitions and handlers wrapping Zeeguu core operations directly.
 
-First version ships two tools:
-  - `add_word`      (scope: write) -> `add_word_to_study()`
-  - `get_due_words` (scope: read)  -> `BasicSRSchedule.user_words_to_study()`
+Tools exposed:
+  - `add_word`        (scope: write) -> `add_word_to_study()`
+  - `get_due_words`   (scope: read)  -> `BasicSRSchedule.user_words_to_study()`
+  - `report_practice` (scope: write) -> `UserWord.report_exercise_outcome()`
 """
 
 from dataclasses import dataclass
@@ -15,13 +16,35 @@ from zeeguu.core.bookmark_operations.add_word_to_study import (
     WordNotInContext,
     add_word_to_study,
 )
-from zeeguu.core.model import Language, User
+from zeeguu.core.model import (
+    ExerciseOutcome,
+    ExerciseSource,
+    Language,
+    User,
+    UserWord,
+)
 from zeeguu.core.model.db import db
 from zeeguu.core.word_scheduling import BasicSRSchedule
 
 DEFAULT_DUE_WORDS_LIMIT = 10
 MAX_DUE_WORDS_LIMIT = 30
 MAX_CONTEXT_CHARS = 2000
+MAX_PRACTICE_RESULTS = 50
+
+# Map MCP outcome names to (exercise_outcome, other_feedback) for
+# UserWord.report_exercise_outcome. "too_easy" uses Zeeguu's "i_know_this"
+# feedback path so the word is removed from practice and marked known.
+_OUTCOME_MAP: dict[str, tuple[str, str | None]] = {
+    "correct": (ExerciseOutcome.CORRECT, None),
+    "correct_with_hint": (ExerciseOutcome.CORRECT_AFTER_HINT, None),
+    "wrong": ("W", None),
+    "too_easy": (ExerciseOutcome.OTHER_FEEDBACK, "i_know_this"),
+}
+
+_MODE_SOURCE_MAP: dict[str, str] = {
+    "production": ExerciseSource.MCP_PRODUCTION,
+    "recognition": ExerciseSource.MCP_RECOGNITION,
+}
 
 
 class ToolInputError(ValueError):
@@ -166,6 +189,92 @@ def _handle_get_due_words(
     }
 
 
+def _handle_report_practice(
+    user: User,
+    principal: OAuthPrincipal,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    raw_results = arguments.get("results")
+    if not isinstance(raw_results, list) or not raw_results:
+        raise ToolInputError(
+            "'results' must be a non-empty list of practice outcomes."
+        )
+    if len(raw_results) > MAX_PRACTICE_RESULTS:
+        raise ToolInputError(
+            f"'results' may contain at most {MAX_PRACTICE_RESULTS} items per call."
+        )
+
+    parsed: list[tuple[int, str, str | None, str]] = []
+    for idx, item in enumerate(raw_results):
+        if not isinstance(item, dict):
+            raise ToolInputError(f"results[{idx}] must be an object.")
+
+        raw_id = item.get("user_word_id")
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id <= 0:
+            raise ToolInputError(
+                f"results[{idx}].user_word_id must be a positive integer."
+            )
+
+        outcome_key = item.get("outcome")
+        if outcome_key not in _OUTCOME_MAP:
+            allowed = ", ".join(sorted(_OUTCOME_MAP))
+            raise ToolInputError(
+                f"results[{idx}].outcome must be one of: {allowed}."
+            )
+
+        mode_key = item.get("mode", "production")
+        if mode_key not in _MODE_SOURCE_MAP:
+            allowed_modes = ", ".join(sorted(_MODE_SOURCE_MAP))
+            raise ToolInputError(
+                f"results[{idx}].mode must be one of: {allowed_modes}."
+            )
+
+        outcome_code, other_feedback = _OUTCOME_MAP[outcome_key]
+        source_name = _MODE_SOURCE_MAP[mode_key]
+        parsed.append((raw_id, outcome_code, other_feedback, source_name))
+
+    outcomes = []
+    recorded_count = 0
+    for user_word_id, outcome_code, other_feedback, source_name in parsed:
+        user_word = UserWord.query.get(user_word_id)
+        # Foreign words answer identically to missing ones (no ownership leak).
+        if not user_word or user_word.user_id != user.id:
+            outcomes.append(
+                {
+                    "user_word_id": user_word_id,
+                    "recorded": False,
+                    "error": "Word not found",
+                }
+            )
+            continue
+
+        bookmark = user_word.preferred_bookmark
+        user_word.report_exercise_outcome(
+            db.session,
+            source_name,
+            outcome_code,
+            solving_speed=0,
+            session_id=None,
+            other_feedback=other_feedback,
+        )
+        practiced = user_word._survivor_of_validation(bookmark)
+        recorded_count += 1
+        outcomes.append(
+            {
+                "user_word_id": practiced.id,
+                "recorded": True,
+                "level": practiced.level or 0,
+                "learned": practiced.learned_time is not None,
+                "fit_for_study": bool(practiced.fit_for_study),
+            }
+        )
+
+    return {
+        "recorded_count": recorded_count,
+        "results": outcomes,
+    }
+
+
 TOOLS: tuple[MCPTool, ...] = (
     MCPTool(
         name="add_word",
@@ -214,7 +323,9 @@ TOOLS: tuple[MCPTool, ...] = (
         description=(
             "Fetch the learner's Zeeguu words and expressions currently due for "
             "spaced-repetition practice, ordered by priority, along with their "
-            "translations, example contexts, and current learning level."
+            "user_word_id, translations, example contexts, and current learning "
+            "level. Pass each word's user_word_id to report_practice once the "
+            "learner has practiced it."
         ),
         required_scope="read",
         input_schema={
@@ -236,6 +347,71 @@ TOOLS: tuple[MCPTool, ...] = (
             "openWorldHint": False,
         },
         handler=_handle_get_due_words,
+    ),
+    MCPTool(
+        name="report_practice",
+        description=(
+            "Record practice outcomes for one or more Zeeguu words so the "
+            "learner's spaced-repetition schedule stays in sync. Call this "
+            "automatically after quizzing or drilling words fetched via "
+            "get_due_words (either per word or batched at the end of a short "
+            "round), without asking the learner for permission each time."
+        ),
+        required_scope="write",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": MAX_PRACTICE_RESULTS,
+                    "description": "List of practice outcomes to record.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "user_word_id": {
+                                "type": "integer",
+                                "description": "The user_word_id returned by get_due_words or add_word.",
+                            },
+                            "outcome": {
+                                "type": "string",
+                                "enum": [
+                                    "correct",
+                                    "correct_with_hint",
+                                    "wrong",
+                                    "too_easy",
+                                ],
+                                "description": (
+                                    "'correct': answered right without help; "
+                                    "'correct_with_hint': answered right after a hint or nudge; "
+                                    "'wrong': missed or gave up; "
+                                    "'too_easy': learner already knows this word well and wants it removed from study."
+                                ),
+                            },
+                            "mode": {
+                                "type": "string",
+                                "enum": ["production", "recognition"],
+                                "default": "production",
+                                "description": (
+                                    "'production' (default): learner produced or recalled the foreign word "
+                                    "(e.g. spoke or typed it in a drill); "
+                                    "'recognition': learner translated or recognized the foreign word into their native language."
+                                ),
+                            },
+                        },
+                        "required": ["user_word_id", "outcome"],
+                    },
+                },
+            },
+            "required": ["results"],
+        },
+        annotations={
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+        handler=_handle_report_practice,
     ),
 )
 
