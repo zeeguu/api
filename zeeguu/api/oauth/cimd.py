@@ -159,7 +159,7 @@ def validate_client_id_url(client_id: str) -> ParsedClientURL:
     )
 
 
-def _dns_ips(hostname: str, port: int, resolver=socket.getaddrinfo) -> list[str]:
+def _ips_for_host(hostname: str, port: int, resolver=socket.getaddrinfo) -> list[str]:
     """
     Return unique IP strings (IPv4 and IPv6) for `hostname`.
 
@@ -184,7 +184,7 @@ def resolve_public_ips(
     Resolve `hostname` and verify EVERY returned address is globally routable.
     Raises CIMDError if DNS fails, returns nothing, or includes any private IP.
     """
-    ips = _dns_ips(hostname, port, resolver=resolver)
+    ips = _ips_for_host(hostname, port, resolver=resolver)
     if not ips:
         raise CIMDError("Could not resolve client_id hostname")
     if not all(_is_public_ip(ip) for ip in ips):
