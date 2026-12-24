@@ -77,6 +77,7 @@ def test_friend_badges_only_returns_achieved_badges_without_progress(client: Log
     assert "current_value" not in response[0]
     assert len(response[0]["badges"]) == 1
     assert response[0]["badges"][0]["achieved"] is True
+    assert response[0]["level_count"] == 2
 
 
 def test_friend_badges_returns_empty_when_no_achieved(client: LoggedInClient):

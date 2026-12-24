@@ -64,8 +64,9 @@ def get_my_badges():
 @requires_session
 def get_friend_badges(username):
     """
-        Retrieve all activity types and their corresponding badges for the specified user.
-        Each badge includes achievement status and whether it has been shown.
+        Retrieve the badges the specified user has achieved, by activity type.
+        Neither the other levels nor the user's progress are included, only how
+        many levels there are (level_count).
 
         Returns:
         [
@@ -82,7 +83,7 @@ def get_friend_badges(username):
                        "achieved_at": "2026-03-03T12:34:56",
                        "is_shown": false
                    }, ...]
-               "current_value": 10
+               "level_count": 5
             }, ... ]
     """
     friend = User.find_by_username(username)
@@ -183,6 +184,7 @@ def _serialize_badge_category_for_friend(
     return {
         "name": badge_category.name,
         "badges": badges,
+        "level_count": len(badge_category.badges),
     }
 
 
