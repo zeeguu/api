@@ -12,6 +12,8 @@ class ExerciseSource(db.Model):
     source = db.Column(db.String(255), nullable=False)
 
     TOP_BOOKMARKS_MINI_EXERCISE = "Top Bookmarks Mini-Exercise"
+    MCP_PRODUCTION = "MCP_Production"
+    MCP_RECOGNITION = "MCP_Recognition"
 
     # Exercises where the learner produces the word in the language they learn:
     # types it, spells it, or says how it is said. The web's level-4 types
@@ -20,12 +22,15 @@ class ExerciseSource(db.Model):
     # The web keeps the same list (PRODUCTION_EXERCISE_TYPES) and a test there
     # (test/exercises/productionExerciseTypes.test.js) fails if its level-4
     # types drift from this one: change both together.
+    # MCP_PRODUCTION is an API-only source (spoken/written recall via an
+    # external LLM connector) and has no corresponding web exercise type.
     PRODUCTION = frozenset(
         {
             "Cloze_L1_to_L2",
             "Spell_What_You_Hear",
             "Recall_L2W_from_L1W_no_hints",
             "Flashcard_L2W_from_L1W",
+            MCP_PRODUCTION,
         }
     )
 

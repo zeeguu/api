@@ -75,7 +75,7 @@ def create_app(testing=False):
     # Zeeguu. Trust exactly one proxy hop and read the address nginx records in
     # X-Forwarded-For. nginx must set that header (see the ops repo); without
     # it, every address here becomes None and the limits stay global.
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 
     CORS(app)
     if testing:
@@ -180,8 +180,14 @@ def create_app(testing=False):
     import zeeguu.core.friends.listeners # noqa: F401
 
     from .endpoints import api
+    from .mcp.routes import mcp
+    from .oauth.routes import oauth
+    from .oauth.server import create_authorization_server
 
+    create_authorization_server(app)
     app.register_blueprint(api)
+    app.register_blueprint(oauth)
+    app.register_blueprint(mcp)
 
     # Apply rate limits to security-sensitive endpoints (login, password reset, account creation)
     apply_rate_limits_to_endpoints(app)

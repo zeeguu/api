@@ -578,6 +578,8 @@ class UserWord(db.Model):
             "DAILY_AUDIO_LESSON",
             "Match_three_L1W_to_three_L2W",
             "Verbal Flashcards",
+            "MCP_Production",
+            "MCP_Recognition",
         }
     )
 
