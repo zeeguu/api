@@ -56,7 +56,8 @@ class MCPTool:
     """Declarative MCP tool entry."""
 
     name: str  # tool name exposed in tools/list and tools/call
-    description: str  # prompt-visible guidance for the LLM
+    title: str  # human-readable title displayed by MCP clients/directories
+    description: str  # factual description of the tool
     required_scope: str  # OAuth scope needed ("read" or "write")
     input_schema: dict[str, Any]  # JSON Schema for arguments
     annotations: dict[str, Any]  # MCP safety/behavior hints
@@ -278,6 +279,7 @@ def _handle_report_practice(
 TOOLS: tuple[MCPTool, ...] = (
     MCPTool(
         name="add_word",
+        title="Add word to study",
         description=(
             "Save a word or multi-word expression to the learner's Zeeguu study list "
             "and schedule it for spaced-repetition practice. Defaults from_lang and "
@@ -320,12 +322,12 @@ TOOLS: tuple[MCPTool, ...] = (
     ),
     MCPTool(
         name="get_due_words",
+        title="Get due words",
         description=(
             "Fetch the learner's Zeeguu words and expressions currently due for "
-            "spaced-repetition practice, ordered by priority, along with their "
-            "user_word_id, translations, example contexts, and current learning "
-            "level. Pass each word's user_word_id to report_practice once the "
-            "learner has practiced it."
+            "spaced-repetition practice, ordered by priority, including each "
+            "word's user_word_id, translation, example context, and current "
+            "learning level."
         ),
         required_scope="read",
         input_schema={
@@ -350,12 +352,11 @@ TOOLS: tuple[MCPTool, ...] = (
     ),
     MCPTool(
         name="report_practice",
+        title="Report practice results",
         description=(
-            "Record practice outcomes for one or more Zeeguu words so the "
-            "learner's spaced-repetition schedule stays in sync. Call this "
-            "automatically after quizzing or drilling words fetched via "
-            "get_due_words (either per word or batched at the end of a short "
-            "round), without asking the learner for permission each time."
+            "Record practice outcomes for one or more Zeeguu words (by "
+            "user_word_id) to update the learner's spaced-repetition schedule. "
+            "Accepts a single word or a batch of words from a practice session."
         ),
         required_scope="write",
         input_schema={
@@ -371,7 +372,7 @@ TOOLS: tuple[MCPTool, ...] = (
                         "properties": {
                             "user_word_id": {
                                 "type": "integer",
-                                "description": "The user_word_id returned by get_due_words or add_word.",
+                                "description": "The Zeeguu user_word_id of the practiced word.",
                             },
                             "outcome": {
                                 "type": "string",
@@ -422,9 +423,10 @@ def tool_descriptors() -> list[dict[str, Any]]:
     return [
         {
             "name": tool.name,
+            "title": tool.title,
             "description": tool.description,
             "inputSchema": tool.input_schema,
-            "annotations": tool.annotations,
+            "annotations": {"title": tool.title, **tool.annotations},
         }
         for tool in TOOLS
     ]

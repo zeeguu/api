@@ -79,6 +79,9 @@ def test_mcp_initialize_notification_ping_and_list_tools(client):
     assert listed.status_code == 200
     tools = {t["name"]: t for t in listed.get_json()["result"]["tools"]}
     assert set(tools.keys()) == {"add_word", "get_due_words", "report_practice"}
+    assert tools["add_word"]["title"] == "Add word to study"
+    assert tools["get_due_words"]["title"] == "Get due words"
+    assert tools["report_practice"]["title"] == "Report practice results"
     assert tools["get_due_words"]["annotations"]["readOnlyHint"] is True
     assert tools["add_word"]["annotations"]["readOnlyHint"] is False
     assert tools["report_practice"]["annotations"]["readOnlyHint"] is False
