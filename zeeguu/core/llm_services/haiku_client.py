@@ -104,6 +104,7 @@ def haiku_completion_or_raise(
     temperature: float = 0.0,
     timeout: int = 30,
     stop_sequences: Optional[list] = None,
+    model: str = HAIKU_MODEL,
 ) -> str:
     """
     Send a single-turn prompt to Haiku. Returns the response text, or
@@ -114,7 +115,7 @@ def haiku_completion_or_raise(
     back on the end of the text (Anthropic strips it), so the caller reads the
     reply exactly as the model wrote it, just cut short.
     """
-    reply = _create(prompt, max_tokens, temperature, timeout, stop_sequences)
+    reply = _create(prompt, max_tokens, temperature, timeout, stop_sequences, model=model)
     # Haiku 5.5's safety classifiers can decline (HTTP 200, no text); Haiku has
     # no server-side fallback model, so this surfaces as a failure.
     if reply.stop_reason == "refusal":

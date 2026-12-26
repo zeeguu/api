@@ -153,6 +153,7 @@ def _call_generator(
         max_tokens,
         timeout,
         stop=stop,
+        model=generator.model,
     )
 
 
@@ -171,7 +172,7 @@ def _run_generators(
     the next generator once, with ITS prompt. `provider` asks for a particular
     provider's generator to go first (evals, backfills); normally the declared
     order decides.
-    Returns (result_text, model_name, provider_that_answered).
+    Returns (result_text, model_name, provider_that_answered, prompt_version).
 
     Without this, a single provider's billing state stops all assessment in every
     language: through August 2026 the Anthropic spend cap did exactly that, and
@@ -185,13 +186,13 @@ def _run_generators(
     twice for the same answer.
     """
     primary, *fallbacks = _generators_in_order(feature, provider)
-    log(f"  {feature}: {primary.provider.upper()}")
+    log(f"  {feature}: {primary.model}")
     call = lambda generator: _call_generator(
         generator, target_language, prompt_fields, correction, max_tokens, timeout, stop
     )
     try:
         result, model_name = call(primary)
-        return result, model_name, primary.provider
+        return result, model_name, primary.provider, primary.prompt_version
     except ProviderUnavailable as e:
         if not fallbacks:
             log(
@@ -201,14 +202,14 @@ def _run_generators(
         fallback = fallbacks[0]
         log(
             f"  {primary.provider.upper()} unavailable ({e}) — failing over to "
-            f"{fallback.provider.upper()}"
+            f"{fallback.model}"
         )
         result, model_name = call(fallback)
         # After the fallback call succeeds, so a failover that helps nobody
         # (both providers down) raises instead of mailing about a rescue that
         # did not happen.
         _notify_failover_once(primary.provider, fallback.provider, str(e))
-        return result, model_name, fallback.provider
+        return result, model_name, fallback.provider, fallback.prompt_version
 
 
 # The assess prompt emits these two flags before anything else, so stopping on
@@ -238,7 +239,7 @@ def _deepseek_stop_that_fired(result, finish_reason, stop):
 
 
 def _call_simplification_llm(
-    prompt, provider, api_key, max_tokens, timeout=180, stop=None
+    prompt, provider, api_key, max_tokens, timeout=180, stop=None, model=None
 ):
     """
     Send `prompt` to the chosen provider and return (result_text, model_name).
@@ -250,7 +251,7 @@ def _call_simplification_llm(
     """
     api_start_time = time.time()
     if provider == "deepseek":
-        model_name = models.DEEPSEEK_GENERAL
+        model_name = model or models.DEEPSEEK_GENERAL
         try:
             reply = deepseek_chat(
                 [{"role": "user", "content": prompt}],
@@ -276,7 +277,7 @@ def _call_simplification_llm(
         if fired:
             result = f"{result}\n\n{fired}".strip()
     else:  # anthropic
-        model_name = HAIKU_MODEL
+        model_name = model or HAIKU_MODEL
         try:
             result = haiku_completion_or_raise(
                 prompt,
@@ -284,6 +285,7 @@ def _call_simplification_llm(
                 temperature=0.1,
                 timeout=timeout,
                 stop_sequences=stop,
+                model=model_name,
             ).strip()
         except anthropic.APIStatusError as e:
             # The spend cap is a 400, so the body is checked as well as the
@@ -461,7 +463,7 @@ def assess_and_summarize(
         # for a C2 article) plus the original summary. 2000 gives headroom over the
         # single-summary sizing so the last-emitted levels aren't truncated — still
         # a fraction of the 6000 the full multi-level bodies needed.
-        result, model_name, answered_by = _run_generators(
+        result, model_name, answered_by, prompt_version = _run_generators(
             ASSESS_AND_SUMMARIZE,
             target_language,
             {"title": title, "content": content},
@@ -473,9 +475,10 @@ def assess_and_summarize(
         )
         _raise_if_paywall_or_advertorial(result)
         # The provider that answered, not the one asked first: on a failover the row
-        # must record the model that actually wrote the text, or AIGenerator
-        # attributes it to the wrong one.
+        # must record the model and prompt version that actually wrote the text, or
+        # AIGenerator attributes it to the wrong one.
         assessment = _parse_assessment_and_summary(result, answered_by, model_name)
+        assessment["prompt_version"] = prompt_version
         # Raised, not returned, so junk propagates out of the language-check retry
         # loop exactly as the bare-word rejection always has.
         _raise_if_flagged(assessment)
@@ -669,6 +672,7 @@ def save_assessment(session, article: Article, result: dict) -> list:
         result.get("level_summaries", {}),
         result.get("model_name"),
         result.get("level_titles", {}),
+        prompt_version=result.get("prompt_version"),
     )
 
     if result.get("news_scope"):
@@ -699,7 +703,14 @@ def _save_news_scope(session, article, scope):
 ASSESS_SUMMARY_PROMPT_VERSION = "assess_summary_v2"
 
 
-def _store_level_summaries(session, article, level_summaries, model_name, level_titles=None):
+def _store_level_summaries(
+    session,
+    article,
+    level_summaries,
+    model_name,
+    level_titles=None,
+    prompt_version=None,
+):
     """
     Create/refresh LevelAdaptedArticleText rows for an article, tokenizing each.
 
@@ -719,7 +730,9 @@ def _store_level_summaries(session, article, level_summaries, model_name, level_
     ai_generator_id = None
     if model_name:
         ai_generator = AIGenerator.find_or_create(
-            session, model_name, prompt_version=ASSESS_SUMMARY_PROMPT_VERSION
+            session,
+            model_name,
+            prompt_version=prompt_version or ASSESS_SUMMARY_PROMPT_VERSION,
         )
         ai_generator_id = ai_generator.id
 
@@ -1007,7 +1020,7 @@ def simplify_article_adaptive_levels(
         log(f"  Article length: {len(content)} characters")
 
         def generate(correction):
-            result, model_name, answered_by = _run_generators(
+            result, model_name, answered_by, _ = _run_generators(
                 ADAPTIVE_SIMPLIFICATION,
                 target_language,
                 {"title": title, "content": content},

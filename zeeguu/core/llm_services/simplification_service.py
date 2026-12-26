@@ -15,11 +15,9 @@ from zeeguu.core.language.generate_in_language import (
 from zeeguu.core.llm_services.deepseek_client import deepseek_chat, deepseek_completion
 from zeeguu.core.llm_services.haiku_client import HAIKU_MODEL, haiku_completion
 from zeeguu.core.llm_services import models
+from zeeguu.core.llm_services.generators import GENERATORS, LEVEL_SIMPLIFICATION
 from zeeguu.core.model.language import Language
-from zeeguu.core.llm_services.prompts.level_simplification import (
-    get_level_simplification_prompt,
-    paragraphs,
-)
+from zeeguu.core.llm_services.prompts.level_simplification import paragraphs
 
 # A whole article rewritten at one level, in one reply. A ~550-word article takes
 # 8-13s with either provider; the learner waits, and a wrong-language reply is asked
@@ -248,22 +246,20 @@ class SimplificationService:
         (the model that wrote it), or None if failed
         """
         expected_paragraphs = len(paragraphs(content))
-        providers = [
-            ("DeepSeek", self.deepseek_api_key, models.DEEPSEEK_GENERAL, self._complete_deepseek),
-            ("Anthropic", self.anthropic_api_key, HAIKU_MODEL, self._complete_haiku),
-        ]
-        for provider, api_key, model_name, complete in providers:
+        for generator in GENERATORS[LEVEL_SIMPLIFICATION]:
+            if generator.provider == "deepseek":
+                api_key, complete = self.deepseek_api_key, self._complete_deepseek
+            else:
+                api_key, complete = self.anthropic_api_key, self._complete_haiku
             if not api_key:
                 continue
-            log(f"Using {provider} for simplification to {target_level}")
-            prompt = get_level_simplification_prompt(
-                language_code, title, content, target_level, strict=provider == "DeepSeek"
-            )
+            log(f"Using {generator.model} for simplification to {target_level}")
+            prompt = generator.prompt(language_code, title, content, target_level)
 
             def generate(correction):
                 reply = complete(prompt + correction)
                 if not reply:
-                    raise Exception(f"{provider} returned no simplification")
+                    raise Exception(f"{generator.model} returned no simplification")
                 return parse_level_reply(reply, expected_paragraphs)
 
             try:
@@ -274,10 +270,10 @@ class SimplificationService:
                     f"{target_level} simplification of '{title[:50]}'",
                 )
             except LanguageMismatchError as e:
-                log(f"{provider} simplified into the wrong language: {e}")
+                log(f"{generator.model} simplified into the wrong language: {e}")
                 continue
             except Exception as e:
-                log(f"{provider} simplification failed: {e}")
+                log(f"{generator.model} simplification failed: {e}")
                 continue
 
             import markdown2
@@ -286,7 +282,8 @@ class SimplificationService:
                 version["content"],
                 extras=["break-on-newline", "fenced-code-blocks", "tables"],
             )
-            version["model_name"] = model_name
+            version["model_name"] = generator.model
+            version["prompt_version"] = generator.prompt_version
             return version
 
         log("No simplification provider succeeded (or none is configured)")
