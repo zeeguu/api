@@ -73,6 +73,7 @@ def haiku_completion(
     max_tokens: int,
     temperature: float = 0.0,
     timeout: int = 30,
+    model: str = HAIKU_MODEL,
 ) -> Optional[str]:
     """
     Send a single-turn prompt to Haiku. Returns the response text, or
@@ -80,7 +81,7 @@ def haiku_completion(
     truncated reply). Logs the failure.
     """
     try:
-        reply = _create(prompt, max_tokens, temperature, timeout)
+        reply = _create(prompt, max_tokens, temperature, timeout, model=model)
         # stop_reason "max_tokens" means the reply was cut off at the cap — the
         # text is incomplete and any caller parsing it (JSON, structured fields)
         # gets garbage. Treat truncation as a failure so callers fall back or

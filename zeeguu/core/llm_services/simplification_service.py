@@ -242,8 +242,8 @@ class SimplificationService:
         another one it is re-requested once naming the mistake, and then given up
         on — the callers all treat None as "no simplified version".
 
-        Returns: Dict with 'title', 'content' (HTML), 'summary' and 'model_name'
-        (the model that wrote it), or None if failed
+        Returns: Dict with 'title', 'content' (HTML), 'summary', 'model_name'
+        (the model that wrote it) and 'prompt_version', or None if failed
         """
         expected_paragraphs = len(paragraphs(content))
         for generator in GENERATORS[LEVEL_SIMPLIFICATION]:
@@ -257,7 +257,7 @@ class SimplificationService:
             prompt = generator.prompt(language_code, title, content, target_level)
 
             def generate(correction):
-                reply = complete(prompt + correction)
+                reply = complete(prompt + correction, model=generator.model)
                 if not reply:
                     raise Exception(f"{generator.model} returned no simplification")
                 return parse_level_reply(reply, expected_paragraphs)
@@ -290,17 +290,35 @@ class SimplificationService:
         return None
 
     def _complete_deepseek(
-        self, prompt: str, max_tokens: int = LEVEL_MAX_TOKENS, timeout: int = LEVEL_TIMEOUT
+        self,
+        prompt: str,
+        max_tokens: int = LEVEL_MAX_TOKENS,
+        timeout: int = LEVEL_TIMEOUT,
+        model: str = models.DEEPSEEK_GENERAL,
     ) -> str:
         return deepseek_completion(
-            prompt, api_key=self.deepseek_api_key, max_tokens=max_tokens, timeout=timeout
+            prompt,
+            api_key=self.deepseek_api_key,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            model=model,
         )
 
     def _complete_haiku(
-        self, prompt: str, max_tokens: int = LEVEL_MAX_TOKENS, timeout: int = LEVEL_TIMEOUT
+        self,
+        prompt: str,
+        max_tokens: int = LEVEL_MAX_TOKENS,
+        timeout: int = LEVEL_TIMEOUT,
+        model: str = HAIKU_MODEL,
     ) -> Optional[str]:
         # None on API errors and on a reply cut off at max_tokens
-        return haiku_completion(prompt, max_tokens=max_tokens, temperature=0.1, timeout=timeout)
+        return haiku_completion(
+            prompt,
+            max_tokens=max_tokens,
+            temperature=0.1,
+            timeout=timeout,
+            model=model,
+        )
 
     def _assess_cefr_anthropic(
         self, title: str, content: str, language_code: str
