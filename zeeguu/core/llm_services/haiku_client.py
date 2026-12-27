@@ -73,6 +73,7 @@ def haiku_completion(
     max_tokens: int,
     temperature: float = 0.0,
     timeout: int = 30,
+    model: str = HAIKU_MODEL,
 ) -> Optional[str]:
     """
     Send a single-turn prompt to Haiku. Returns the response text, or
@@ -80,7 +81,7 @@ def haiku_completion(
     truncated reply). Logs the failure.
     """
     try:
-        reply = _create(prompt, max_tokens, temperature, timeout)
+        reply = _create(prompt, max_tokens, temperature, timeout, model=model)
         # stop_reason "max_tokens" means the reply was cut off at the cap — the
         # text is incomplete and any caller parsing it (JSON, structured fields)
         # gets garbage. Treat truncation as a failure so callers fall back or
@@ -104,6 +105,7 @@ def haiku_completion_or_raise(
     temperature: float = 0.0,
     timeout: int = 30,
     stop_sequences: Optional[list] = None,
+    model: str = HAIKU_MODEL,
 ) -> str:
     """
     Send a single-turn prompt to Haiku. Returns the response text, or
@@ -114,7 +116,7 @@ def haiku_completion_or_raise(
     back on the end of the text (Anthropic strips it), so the caller reads the
     reply exactly as the model wrote it, just cut short.
     """
-    reply = _create(prompt, max_tokens, temperature, timeout, stop_sequences)
+    reply = _create(prompt, max_tokens, temperature, timeout, stop_sequences, model=model)
     # Haiku 5.5's safety classifiers can decline (HTTP 200, no text); Haiku has
     # no server-side fallback model, so this surfaces as a failure.
     if reply.stop_reason == "refusal":

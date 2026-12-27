@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 import anthropic
 import httpx2  # the HTTP client the Anthropic SDK builds its errors on
 
-from zeeguu.core.llm_services import generators
+from zeeguu.core.llm_services import generators, models
 from zeeguu.core.llm_services import simplification_and_classification as sac
 
 # The exact body Anthropic returns when the monthly spend cap is reached. Note
@@ -178,7 +178,7 @@ class ProviderFailoverTest(TestCase):
         sac._failover_notified.clear()
 
     def test_a_capped_provider_fails_over_to_the_other(self):
-        (result, model, used), llm = self._call(
+        (result, model, used, prompt_version), llm = self._call(
             side_effect=[
                 sac.ProviderUnavailable(DEEPSEEK_NO_CREDIT_BODY),
                 ("ORIGINAL_LEVEL: B1", "claude-haiku-5-5"),
@@ -186,10 +186,12 @@ class ProviderFailoverTest(TestCase):
         )
         assert used == "anthropic", "should have switched providers"
         assert model == "claude-haiku-5-5"
+        assert prompt_version == "assess_summary_v2"
         assert llm.call_count == 2
-        # The retry goes to the other provider, with its own key.
+        # The retry goes to the other provider, with its own key and pinned model.
         _, fallback_provider, fallback_key, *_ = llm.call_args_list[1][0]
         assert (fallback_provider, fallback_key) == ("anthropic", "ant-key")
+        assert llm.call_args_list[1].kwargs["model"] == models.ANTHROPIC_HAIKU
 
     def test_stop_sequences_survive_the_failover(self):
         """The assess path stops early on a rejection flag; the fallback call
@@ -239,10 +241,11 @@ class ProviderFailoverTest(TestCase):
         assert llm.call_count == 1
 
     def test_a_healthy_provider_is_not_second_guessed(self):
-        (result, model, used), llm = self._call(
+        (result, model, used, prompt_version), llm = self._call(
             side_effect=[("ORIGINAL_LEVEL: B1", "deepseek-chat")],
         )
         assert used == "deepseek"
+        assert prompt_version == "assess_summary_v2"
         assert llm.call_count == 1
 
 
@@ -267,40 +270,36 @@ class GeneratorsTest(TestCase):
                 pass
         return [c[0][1] for c in llm.call_args_list]  # providers called
 
-    def test_the_fallback_gets_its_own_prompt(self):
+    def test_the_fallback_gets_its_own_prompt_and_version(self):
         feature_generators = {
-            "feature": generators.prioritized(
-                generators.Generator("deepseek", lambda language: "DEEPSEEK PROMPT {title}"),
-                generators.Generator("anthropic", lambda language: "HAIKU PROMPT {title}"),
-            )
+            "feature": [
+                generators.Generator(models.DEEPSEEK_CHAT, lambda language: "DEEPSEEK PROMPT {title}", "ds_v1"),
+                generators.Generator(models.ANTHROPIC_HAIKU, lambda language: "HAIKU PROMPT {title}", "haiku_v1"),
+            ]
         }
         with patch.dict(generators.GENERATORS, feature_generators), patch.dict(
             "os.environ", BOTH_KEYS, clear=False
         ), patch.object(
             sac,
             "_call_simplification_llm",
-            side_effect=[sac.ProviderUnavailable("capped"), ("ok", "model")],
+            side_effect=[sac.ProviderUnavailable("capped"), ("ok", models.ANTHROPIC_HAIKU)],
         ) as llm, patch("zeeguu.core.emailer.zeeguu_mailer.ZeeguuMailer.send_alert"):
-            sac._run_generators(
+            _, _, _, version = sac._run_generators(
                 "feature", "da", FIELDS, max_tokens=100, provider="deepseek", correction=" FIX"
             )
-        sent = [(c[0][0], c[0][1]) for c in llm.call_args_list]
+        sent = [(c[0][0], c[0][1], c.kwargs["model"]) for c in llm.call_args_list]
         assert sent == [
-            ("DEEPSEEK PROMPT Titel FIX", "deepseek"),
-            ("HAIKU PROMPT Titel FIX", "anthropic"),
+            ("DEEPSEEK PROMPT Titel FIX", "deepseek", models.DEEPSEEK_CHAT),
+            ("HAIKU PROMPT Titel FIX", "anthropic", models.ANTHROPIC_HAIKU),
         ]
+        assert version == "haiku_v1"
 
-    def test_a_generator_without_a_prompt_gets_the_previous_ones(self):
-        first = lambda language: "SHARED {title}"
-        declared = generators.prioritized(
-            generators.Generator("deepseek", first),
-            generators.Generator("anthropic"),
-        )
-        assert declared == [("deepseek", first), ("anthropic", first)]
-
-    def test_the_first_generator_must_have_a_prompt(self):
-        with self.assertRaises(ValueError):
-            generators.prioritized(generators.Generator("deepseek"))
+    def test_level_simplification_uses_forked_prompts_per_model(self):
+        ds, haiku = generators.GENERATORS[generators.LEVEL_SIMPLIFICATION]
+        assert ds.model == models.DEEPSEEK_CHAT
+        assert haiku.model == models.ANTHROPIC_HAIKU
+        assert ds.prompt != haiku.prompt
+        assert ds.prompt_version != haiku.prompt_version
 
     def test_without_a_requested_provider_the_declared_order_decides(self):
         assert self._fail_over(generators.ASSESS_AND_SUMMARIZE, None) == ["deepseek", "anthropic"]
@@ -314,7 +313,7 @@ class GeneratorsTest(TestCase):
         ), patch.object(
             sac, "_call_simplification_llm", return_value=("ok", "model")
         ) as llm:
-            _, _, provider = sac._run_generators(
+            _, _, provider, _ = sac._run_generators(
                 generators.ASSESS_AND_SUMMARIZE, "da", FIELDS, 100
             )
         assert provider == "anthropic" and llm.call_count == 1
@@ -347,13 +346,16 @@ class GeneratorsTest(TestCase):
     def test_a_provider_without_a_generator_for_the_feature_is_not_used(self):
         assert self._fail_over(generators.ADAPTIVE_SIMPLIFICATION, "deepseek") == ["anthropic"]
 
-    def test_every_generator_has_a_known_provider_and_a_prompt(self):
-        for declared in generators.GENERATORS.values():
+    def test_every_generator_has_a_known_provider_model_and_prompt_version(self):
+        for feature, declared in generators.GENERATORS.items():
             providers = [generator.provider for generator in declared]
             assert set(providers) <= {"deepseek", "anthropic"}
             assert len(providers) == len(set(providers))
             for generator in declared:
-                assert "{content}" in generator.prompt("da")
+                assert generator.model
+                assert generator.prompt_version
+                if feature != generators.LEVEL_SIMPLIFICATION:
+                    assert "{content}" in generator.prompt("da")
 
 
 class AssessFailoverAttributionTest(TestCase):
@@ -384,6 +386,7 @@ class AssessFailoverAttributionTest(TestCase):
             result = sac.assess_and_summarize("Titel", "Indhold", "da")
         assert result["provider"] == "anthropic"
         assert result["model_name"] == "claude-haiku-5-5"
+        assert result["prompt_version"] == "assess_summary_v2"
 
 
 class FailoverNotificationTest(TestCase):
@@ -439,7 +442,7 @@ class FailoverNotificationTest(TestCase):
             "zeeguu.core.emailer.zeeguu_mailer.ZeeguuMailer.send_alert",
             side_effect=Exception("SMTP down"),
         ):
-            result, _, used = sac._run_generators(
+            result, _, used, _ = sac._run_generators(
                 generators.ASSESS_AND_SUMMARIZE,
                 "da", FIELDS, max_tokens=100, provider="deepseek"
             )

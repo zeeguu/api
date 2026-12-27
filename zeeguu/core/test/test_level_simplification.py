@@ -50,15 +50,15 @@ def level_reply(level, with_content_label=True):
 
 
 class FakeProviders:
-    """Stands in for both completions; records (provider, prompt)."""
+    """Stands in for both completions; records (provider, prompt, model)."""
 
     def __init__(self, deepseek=None, haiku=None):
         self.replies = {"deepseek": deepseek, "haiku": haiku}
         self.calls = []
 
     def complete(self, provider):
-        def call(prompt, max_tokens=None, timeout=None):
-            self.calls.append((provider, prompt))
+        def call(prompt, max_tokens=None, timeout=None, model=None):
+            self.calls.append((provider, prompt, model))
             reply = self.replies[provider]
             if isinstance(reply, Exception):
                 raise reply
@@ -67,7 +67,10 @@ class FakeProviders:
         return call
 
     def prompts(self, provider):
-        return [p for name, p in self.calls if name == provider]
+        return [p for name, p, _ in self.calls if name == provider]
+
+    def models(self, provider):
+        return [m for name, _, m in self.calls if name == provider]
 
 
 def simplify(fake, level="A2", title=TITLE, content=CONTENT, language="en"):
@@ -90,6 +93,8 @@ class SimplifyTextTest(TestCase):
         self.assertEqual(result["content"].count("<p>"), 3)
         self.assertIn("A2 two.", result["content"])
         self.assertEqual(result["model_name"], models.DEEPSEEK_GENERAL)
+        self.assertEqual(result["prompt_version"], "level_strict_v1")
+        self.assertEqual(fake.models("deepseek"), [models.DEEPSEEK_CHAT])
         prompt = fake.prompts("deepseek")[0]
         self.assertIn("HARD A2 LIMITS", prompt)
         self.assertIn("WORDS TO AVOID", prompt)
@@ -101,10 +106,32 @@ class SimplifyTextTest(TestCase):
 
         self.assertEqual(result["title"], "B1 title")
         self.assertEqual(result["model_name"], HAIKU_MODEL)
+        self.assertEqual(result["prompt_version"], "level_plain_v1")
+        self.assertEqual(fake.models("haiku"), [models.ANTHROPIC_HAIKU])
         prompt = fake.prompts("haiku")[0]
         self.assertIn("at CEFR level B1", prompt)
         self.assertNotIn("HARD", prompt)
         self.assertNotIn("WORDS TO AVOID", prompt)
+
+    def test_pinned_generator_model_is_forwarded_to_completion(self):
+        from zeeguu.core.llm_services import generators
+
+        custom = {
+            generators.LEVEL_SIMPLIFICATION: [
+                generators.Generator(
+                    model=models.ANTHROPIC_SONNET,
+                    prompt=generators.plain_level_simplification_prompt,
+                    prompt_version="level_sonnet_v1",
+                ),
+            ]
+        }
+        fake = FakeProviders(haiku=level_reply("B1"))
+        with patch.dict(generators.GENERATORS, custom):
+            result = simplify(fake, level="B1")
+
+        self.assertEqual(result["model_name"], models.ANTHROPIC_SONNET)
+        self.assertEqual(result["prompt_version"], "level_sonnet_v1")
+        self.assertEqual(fake.models("haiku"), [models.ANTHROPIC_SONNET])
 
     def test_an_unparseable_deepseek_reply_falls_back(self):
         fake = FakeProviders(deepseek="Sorry, I cannot help with that.", haiku=level_reply("A1"))
