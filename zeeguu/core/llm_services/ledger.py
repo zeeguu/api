@@ -7,6 +7,8 @@ Records LLM calls and failures in the ledger (docs ADR 054).
   the provider failed.
 - `llm_task(task, prompt_version=..., ...)`: callers label the calls made
   inside it. A call outside any block is counted as `unlabeled`.
+- `prompt_version(...)`: inside a task, the version of the calls in the block,
+  for a task whose fallback generator has a prompt of its own.
 - `record_llm_failure(...)`: a check that rejected an answer.
 
 A record never changes the request's outcome. Rows are written in a session
@@ -19,7 +21,7 @@ import os
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -62,9 +64,24 @@ def llm_task(
     """
     Label the LLM calls made inside the block. One block is one run of the
     task: all its attempts share a task_run_id, so wrap the whole retry loop,
-    not each attempt. A nested block is a run of its own.
+    not each attempt. A nested block is a run of its own. Also works as a
+    decorator, when the task is a whole function: each call is a run.
     """
     token = _labels.set(_Labels(task, prompt_version, uuid.uuid4().hex, user_id, subject_id))
+    try:
+        yield
+    finally:
+        _labels.reset(token)
+
+
+@contextmanager
+def prompt_version(version: Optional[str]):
+    """
+    Set the prompt version of the calls made inside the block, keeping the
+    task and its run: a failover to a generator with another prompt is still
+    the same run.
+    """
+    token = _labels.set(replace(_labels.get(), prompt_version=version or None))
     try:
         yield
     finally:

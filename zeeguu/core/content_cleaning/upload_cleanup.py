@@ -18,6 +18,8 @@ from bs4 import BeautifulSoup
 
 from zeeguu.core.content_cleaning.html_to_markdown import unescape_marker
 from zeeguu.core.llm_services import models
+from zeeguu.core.llm_services.ledger import llm_task
+from zeeguu.core.llm_services.ledger_labels import LLMTask
 from zeeguu.logging import log
 
 PROMPT_VERSION = 4
@@ -80,12 +82,18 @@ def cleanup_upload(session, upload):
     language = upload.language.code if upload.language else "unknown"
 
     started = time.monotonic()
-    reply = DeepSeekService(timeout=TIMEOUT)._make_deepseek_request(
-        {"system": SYSTEM, "user": f"Language: {language}\nTITLE: {upload.title or ''}\n\n{numbered(blocks)}"},
-        max_tokens=8000,
-        temperature=0,
-        json_output=True,
-    )
+    with llm_task(
+        LLMTask.UPLOAD_CLEANUP,
+        prompt_version=f"upload_cleanup-v{PROMPT_VERSION}",
+        user_id=upload.user_id,
+        subject_id=upload.id,
+    ):
+        reply = DeepSeekService(timeout=TIMEOUT)._make_deepseek_request(
+            {"system": SYSTEM, "user": f"Language: {language}\nTITLE: {upload.title or ''}\n\n{numbered(blocks)}"},
+            max_tokens=8000,
+            temperature=0,
+            json_output=True,
+        )
     verdict = json.loads(reply)
     seconds = round(time.monotonic() - started, 2)
     drops = {d["block"]: d for d in verdict["drops"] if 0 <= d["block"] < len(blocks)}

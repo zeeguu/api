@@ -280,3 +280,77 @@ def test_a_generator_without_prompt_version_is_unique_too(ledger_db):
         session.add(AIGenerator("deepseek-chat"))
         with pytest.raises(IntegrityError):
             session.commit()
+
+
+def _calls_by_label(engine):
+    return {
+        (stats.task, *_generator(engine, stats.ai_generator_id), stats.outcome): stats.calls
+        for stats in _rows(engine, LLMDailyCallStats)
+    }
+
+
+def _deepseek_down_claude_up(monkeypatch, claude_reply):
+    """DeepSeek answers 500, as on Dec 29 2026, and Claude answers."""
+    from zeeguu.core.test.conftest import get_mock
+
+    get_mock().register_uri(
+        "POST", f"{deepseek_client.DEEPSEEK_BASE_URL}/chat/completions", status_code=500, text="Internal Server Error"
+    )
+    reply = SimpleNamespace(
+        content=[SimpleNamespace(type="text", text=claude_reply)],
+        stop_reason="end_turn", stop_sequence=None, usage=None,
+    )
+    monkeypatch.setattr(
+        claude_client, "_client",
+        lambda *args: SimpleNamespace(messages=SimpleNamespace(create=lambda **request: reply)),
+    )
+    monkeypatch.setenv("DEEPSEEK_API_SIMPLIFICATIONS", "test")
+    monkeypatch.setenv("ANTHROPIC_TEXT_SIMPLIFICATION_KEY", "test")
+
+
+def test_a_failed_over_assessment_is_labeled_on_both_providers(ledger_db, monkeypatch):
+    from zeeguu.core.llm_services import simplification_and_classification as sac
+
+    monkeypatch.setattr(sac, "_notify_failover_once", lambda *args: None)
+    _deepseek_down_claude_up(monkeypatch, "ORIGINAL_LEVEL: B1\nORIGINAL_SUMMARY: Kort.")
+
+    sac.assess_and_summarize("Titel", "Indhold", "da")
+
+    task = LLMTask.ARTICLE_ASSESSMENT
+    assert _calls_by_label(ledger_db) == {
+        (task, "deepseek-chat", "assess_summary_v2", CallOutcome.PROVIDER_ERROR): 1,
+        (task, "claude-haiku-5-5", "assess_summary_v2", CallOutcome.ANSWERED): 1,
+    }
+    [failure] = _rows(ledger_db, LLMFailure)
+    assert (failure.task, failure.kind) == (task, FailureKind.PROVIDER_ERROR)
+
+
+def test_each_simplification_generator_is_counted_under_its_own_prompt(ledger_db, monkeypatch):
+    from zeeguu.core.llm_services.simplification_service import SimplificationService
+
+    _deepseek_down_claude_up(monkeypatch, "TITLE: Titel\nSUMMARY: Kort.\nCONTENT:\n[1] Tekst.")
+
+    assert SimplificationService().simplify_text("Titel", "Indhold.", "A2", "da")
+
+    task = LLMTask.ARTICLE_SIMPLIFICATION
+    assert _calls_by_label(ledger_db) == {
+        (task, "deepseek-chat", "level_strict_v1", CallOutcome.PROVIDER_ERROR): 1,
+        (task, "claude-haiku-5-5", "level_plain_v1", CallOutcome.ANSWERED): 1,
+    }
+
+
+def test_a_prompt_version_block_stays_in_the_run_and_ends_with_it():
+    with llm_task(LLMTask.ARTICLE_SIMPLIFICATION, prompt_version="outer", user_id=7):
+        outer = ledger._labels.get()
+        with ledger.prompt_version("inner"):
+            inner = ledger._labels.get()
+        assert ledger._labels.get() == outer
+    assert (inner.prompt_version, inner.task_run_id, inner.user_id) == ("inner", outer.task_run_id, 7)
+
+
+def test_a_decorated_task_is_a_new_run_on_every_call():
+    @llm_task(LLMTask.ARTICLE_ASSESSMENT)
+    def run_id():
+        return ledger._labels.get().task_run_id
+
+    assert run_id() != run_id()
