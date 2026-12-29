@@ -176,6 +176,55 @@ def test_the_preview_of_a_long_text_is_cut_at_a_word_and_escaped(client):
 
 def test_there_is_no_preview_once_the_text_is_removed(client, text_id, link):
     assert _preview(client, link).headers["Cache-Control"] == "no-store"
+    assert _preview(client, link).headers["X-Robots-Tag"] == "noindex"
     _forget(client, text_id)
     response = _preview(client, link)
     assert response.status_code == 302 and "Training" not in response.data.decode()
+
+
+def test_deleting_the_account_ends_the_link(client, text_id, link):
+    from zeeguu.core.account_management.user_account_deletion import delete_user_account
+    from zeeguu.core.model import User
+    from zeeguu.core.model.db import db
+
+    delete_user_account(db.session, User.find(client.email))
+
+    assert _anon_get(client, link).status_code == 404
+    assert ShortText.find_by_id(text_id) is None
+
+
+def _merge(source, target):
+    from zeeguu.core.account_management.user_account_merge import merge_users
+    from zeeguu.core.model import User
+    from zeeguu.core.model.db import db
+
+    merge_users(User.find(source.email), User.find(target.email), log=lambda *a: None)
+    db.session.commit()
+
+
+def test_after_a_merge_removing_the_text_ends_the_link(client, text_id, link, other):
+    _add(other, MESSAGE)  # both accounts have it
+    _merge(client, other)
+
+    assert _anon_get(client, link).status_code == 200
+    _forget(other, text_id)
+    assert _anon_get(client, link).status_code == 404
+
+
+def test_a_merge_leaves_no_link_nobody_can_end(client, text_id, link, other):
+    _add(other, MESSAGE)
+    others_link = other.post(f"/short_texts/{text_id}/link")["code"]
+    _merge(client, other)
+
+    assert _anon_get(client, link).status_code == 404
+    assert _anon_get(client, others_link).status_code == 200
+
+
+def test_new_tokens_drop_the_translations_kept_by_position(client, text_id, link, fake_translator):
+    from zeeguu.core.model import Language
+    from zeeguu.core.model.db import db
+    from zeeguu.core.tokenization.retokenize import clear_rebuildable
+
+    _translate(client, link)
+    clear_rebuildable(db.session, Language.find("de"))
+    assert PublicTranslation.query.count() == 0

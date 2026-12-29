@@ -4,8 +4,8 @@ The counterpart of public_article.py for the texts learners bring themselves.
 These are often private messages, so a text is readable by others only through
 a link its learner asked for (POST /short_texts/<id>/link), and only until
 they remove the text from their list. The page, and the preview chats show of
-the link, have the text and nothing
-about who shared it or which words they looked up.
+the link, have the text and nothing about who shared it or which words they
+looked up.
 """
 
 import flask
@@ -83,6 +83,7 @@ def shared_text_preview(code):
     response = flask.Response(og_preview_html(preview, hint, page_url), mimetype="text/html")
     # Not kept by anyone in between: the learner can remove the text
     response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex"
     return response
 
 

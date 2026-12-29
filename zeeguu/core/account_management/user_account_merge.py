@@ -316,6 +316,28 @@ def _merge_table(inspector, model_uniques, table, column, policy, source_id, tar
 # ------------------------------------------------------------ special steps
 
 
+def _merge_short_text_links(source_id, target_id):
+    """A text both accounts have stays on the source too, where nobody can
+    remove it any more: its link has to end with the target's copy. So the
+    code moves to that copy, or goes if that has a link of its own."""
+    from zeeguu.core.model.short_text import UserShortText
+
+    moved = dropped = 0
+    for row in UserShortText.query.filter_by(user_id=source_id).filter(UserShortText.share_code.isnot(None)).all():
+        kept = UserShortText.query.filter_by(user_id=target_id, short_text_id=row.short_text_id).one_or_none()
+        if not kept:
+            continue  # moves to the target with its link
+        code, row.share_code = row.share_code, None
+        db.session.flush()  # frees the code, which is unique
+        if kept.share_code:
+            dropped += 1
+        else:
+            kept.share_code = code
+            moved += 1
+    db.session.flush()
+    return {"moved": moved, "dropped": dropped}
+
+
 def _user_word_rows(user_id):
     return {
         row.meaning_id: row
@@ -545,6 +567,8 @@ def merge_users(source, target, take_email=False, log=print):
         "friend_request",
         lambda: _merge_pairs("friend_request", "sender_id", "receiver_id", source.id, target.id),
     )
+
+    step("links to short texts", lambda: _merge_short_text_links(source.id, target.id))
 
     for (table, column), policy in sorted(POLICIES.items()):
         if policy == SPECIAL or (table, column) not in live:

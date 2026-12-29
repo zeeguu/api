@@ -31,6 +31,7 @@ from zeeguu.core.model import (
     UserArticle,
     UserReadingSession,
     UserExerciseSession,
+    UserShortText,
 )
 from zeeguu.core.model import Article
 from zeeguu.core.model.exercise import Exercise
@@ -138,6 +139,16 @@ def delete_user_account(db_session, user_to_delete):
         db_session.commit()
 
         print(f"Deleting user {user_to_delete.name}...")
+
+        # First, so that their links to these texts, often private messages,
+        # are gone even if something below fails. forget() also deletes the
+        # texts nobody else has.
+        short_texts = UserShortText.for_user(user_to_delete)
+        print(f"user_short_text: {len(short_texts)}")
+        for each in short_texts:
+            total_rows_affected += 1
+            each.forget(db_session)
+        db_session.commit()
 
         # Delete exercises first (they reference UserWord with NOT NULL constraint)
         user_exercises = (
