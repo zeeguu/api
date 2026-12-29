@@ -3,7 +3,8 @@
 The counterpart of public_article.py for the texts learners bring themselves.
 These are often private messages, so a text is readable by others only through
 a link its learner asked for (POST /short_texts/<id>/link), and only until
-they remove the text from their list. The page shows the text and nothing
+they remove the text from their list. The page, and the preview chats show of
+the link, have the text and nothing
 about who shared it or which words they looked up.
 """
 
@@ -16,6 +17,7 @@ from zeeguu.core.constants import EVENT_SHORT_TEXT_ADDED, EVENT_SHORT_TEXT_SHARE
 from zeeguu.core.model import Language, User, UserShortText
 
 from . import api, db_session
+from .article import SHARE_WEB_ORIGIN, cut_for_preview, og_preview_html
 from .public_article import span_from, translation_at_position, word_and_sentence_in
 from .short_texts import log_short_text_event, tokenize_for_reader, users_short_text_or_404
 
@@ -61,6 +63,27 @@ def public_short_text(code):
             "tokenized_paragraphs": tokens,
         }
     )
+
+
+# ---------------------------------------------------------------------------
+@api.route("/shared_text_preview/<string:code>", methods=["GET"])
+# ---------------------------------------------------------------------------
+@cross_domain
+def shared_text_preview(code):
+    """Preview-bot-facing OG HTML for zeeguu.org/text/<code>; nginx routes
+    link-preview bots here. The preview is the text itself, as its title:
+    the one line every chat app shows."""
+    page_url = f"{SHARE_WEB_ORIGIN}/text/{code}"
+    short_text = UserShortText.find_shared_text(code)
+    if not short_text:
+        return flask.redirect(page_url, code=302)
+    preview = cut_for_preview(short_text.content)
+    is_cut = len(preview) < len(" ".join(short_text.content.split()))
+    hint = "Tap for the full interactive text" if is_cut else "Tap for the interactive text"
+    response = flask.Response(og_preview_html(preview, hint, page_url), mimetype="text/html")
+    # Not kept by anyone in between: the learner can remove the text
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 # ---------------------------------------------------------------------------

@@ -151,3 +151,31 @@ def test_opening_a_link_with_an_account_keeps_the_text(client, text_id, link, ot
 def test_an_unknown_link_adds_nothing(client):
     assert client.response_from_post("/short_text_from_link/wrongCode1").status_code == 404
     assert client.get("/short_texts") == []
+
+
+def _preview(client, link):
+    return client.client.get(f"/shared_text_preview/{link}")
+
+
+def test_the_preview_is_the_text(client, link):
+    html = _preview(client, link).data.decode()
+    assert f'<meta property="og:title" content="{MESSAGE}">' in html
+    assert '<meta property="og:description" content="Tap for the interactive text">' in html
+    assert f'<meta property="og:url" content="https://zeeguu.org/text/{link}">' in html
+    assert "og:image" not in html
+
+
+def test_the_preview_of_a_long_text_is_cut_at_a_word_and_escaped(client):
+    text_id = _add(client, "<b>Achtung</b>\n" + "Training " * 60)
+    link = client.post(f"/short_texts/{text_id}/link")["code"]
+    html = _preview(client, link).data.decode()
+    assert 'content="&lt;b&gt;Achtung&lt;/b&gt; Training Training' in html
+    assert 'Training…">' in html
+    assert "Tap for the full interactive text" in html
+
+
+def test_there_is_no_preview_once_the_text_is_removed(client, text_id, link):
+    assert _preview(client, link).headers["Cache-Control"] == "no-store"
+    _forget(client, text_id)
+    response = _preview(client, link)
+    assert response.status_code == 302 and "Training" not in response.data.decode()
