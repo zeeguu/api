@@ -6,16 +6,17 @@ from zeeguu.core.model.db import db
 
 
 class PublicTranslation(db.Model):
-    """Cached translation of one word position in an article, for the
-    account-less shared-article page.
+    """Cached translation of one word position in an article or a learner's
+    shared short text, for the account-less public pages. A row belongs to one
+    of the two (article_id or short_text_id): the ``owner`` of find and store.
 
     The public page never sends text to translate -- only a position (which
-    part of the article, paragraph, sentence, token span) -- and the server
+    part of the text, paragraph, sentence, token span) -- and the server
     reads the word and its sentence from the stored article. So every answer
     here is keyed by position and is paid for once: the next visitor tapping
     the same word in the same shared article gets it from this table.
 
-    ``part`` is "title" or the ArticleFragment id. ``partner_token_i`` is the
+    ``part`` is "title" or the ArticleFragment id; "text" for a short text. ``partner_token_i`` is the
     other half of a separated MWE ("ruft ... an"), -1 when there is none (not
     NULL, so the unique key actually deduplicates).
     """
@@ -27,12 +28,18 @@ class PublicTranslation(db.Model):
             "partner_token_i", "to_language_id",
             name="uq_public_translation_position",
         ),
+        UniqueConstraint(
+            "short_text_id", "part", "paragraph_i", "sent_i", "token_i", "total_tokens",
+            "partner_token_i", "to_language_id",
+            name="uq_public_translation_text_position",
+        ),
         {"mysql_collate": "utf8_bin"},
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     # A cache must not keep an article alive: cascade with it on pruning.
-    article_id = Column(Integer, ForeignKey("article.id", ondelete="CASCADE"), nullable=False)
+    article_id = Column(Integer, ForeignKey("article.id", ondelete="CASCADE"))
+    short_text_id = Column(Integer, ForeignKey("short_text.id", ondelete="CASCADE"))
     part = Column(String(32), nullable=False)
     paragraph_i = Column(Integer, nullable=False)
     sent_i = Column(Integer, nullable=False)
@@ -48,17 +55,17 @@ class PublicTranslation(db.Model):
     created_at = Column(DateTime, default=func.now())
 
     @classmethod
-    def find(cls, article_id, position, to_language_id):
-        return cls.query.filter_by(article_id=article_id, to_language_id=to_language_id, **position).first()
+    def find(cls, owner, position, to_language_id):
+        return cls.query.filter_by(to_language_id=to_language_id, **owner, **position).first()
 
     @classmethod
-    def store(cls, session, article_id, position, to_language_id, result):
+    def store(cls, session, owner, position, to_language_id, result):
         row = cls(
-            article_id=article_id,
             to_language_id=to_language_id,
             translation=result["translation"],
             source=result.get("source"),
             alternatives_json=json.dumps(result["alternatives"]) if result.get("alternatives") else None,
+            **owner,
             **position,
         )
         # Two visitors tapping the same word at once race the unique key; the

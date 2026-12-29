@@ -7,18 +7,20 @@ ShortText is the content, once: a Source of type ShortText, which already
 deduplicates by (content, language), so the same message shared by two parents
 of the same club is stored and tokenized once. UserShortText is a learner's
 own list of them. When the last learner forgets a text, the text itself is
-deleted (see UserShortText.forget). Nothing here is ever recommended or shown
-to anyone but the learners who added it.
+deleted (see UserShortText.forget). Nothing here is ever recommended, or shown
+to anyone but the learners who added it and those they gave a link to
+(UserShortText.share_code).
 """
 
 import json
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, UnicodeText, UniqueConstraint
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, UnicodeText, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from zeeguu.core.model.db import db
 from zeeguu.core.model.language import Language
+from zeeguu.core.model.public_code import new_public_code
 from zeeguu.core.model.race_safe import find_or_create
 from zeeguu.core.model.source import Source
 from zeeguu.core.model.source_text import SourceText
@@ -148,6 +150,11 @@ class UserShortText(db.Model):
     # When the learner last brought or opened it; the list is newest first
     last_opened_at = Column(DateTime, nullable=False)
 
+    # The learner's link to this text, zeeguu.org/text/<code>, once they share
+    # it. On their row, so it stops working when they remove the text, also
+    # when someone else still has the same one.
+    share_code = Column(String(16), unique=True)
+
     PREVIEW_CHARS = 120
 
     def __init__(self, user, short_text):
@@ -172,6 +179,31 @@ class UserShortText(db.Model):
         return row
 
     @classmethod
+    def find_shared_text(cls, code):
+        """The ShortText a link opens, or None."""
+        row = cls.query.filter_by(share_code=code).one_or_none() if code else None
+        return row.short_text if row else None
+
+    def make_share_code(self, session):
+        """Two taps at once must not leave the first with a dead link: only a
+        row without a code gets one, and both read back the same."""
+        UserShortText.query.filter_by(id=self.id, share_code=None).update(
+            {"share_code": new_public_code()}, synchronize_session=False
+        )
+        # Committed first, so the read back sees the winner's under REPEATABLE READ
+        session.commit()
+        session.refresh(self)
+
+    def replace_with(self, session, other):
+        """The text was read in the wrong language: `other`, the same text in
+        the right one, takes this row's place, and its link."""
+        share_code = self.share_code
+        session.delete(self)
+        session.flush()  # frees the code, which is unique
+        if share_code and not other.share_code:
+            other.share_code = share_code
+
+    @classmethod
     def for_user(cls, user, limit=None, offset=0):
         query = cls.query.filter_by(user_id=user.id).order_by(cls.last_opened_at.desc())
         if offset:
@@ -187,6 +219,7 @@ class UserShortText(db.Model):
         it stay; their bookmarks keep only the sentence they were tapped in.
         """
         from zeeguu.core.model.bookmark import Bookmark
+        from zeeguu.core.model.public_translation import PublicTranslation
         from zeeguu.core.model.user_activitiy_data import UserActivityData
 
         short_text = self.short_text
@@ -202,6 +235,7 @@ class UserShortText(db.Model):
                 {"source_id": None}, synchronize_session=False
             )
         ShortTextTranslation.query.filter_by(short_text_id=short_text.id).delete()
+        PublicTranslation.query.filter_by(short_text_id=short_text.id).delete()
         session.delete(short_text)
         session.flush()
         session.delete(source)

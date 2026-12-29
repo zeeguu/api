@@ -59,3 +59,4 @@ from . import onboarding_funnel
 from . import leaderboards
 from . import status
 from . import short_texts
+from . import public_short_text
