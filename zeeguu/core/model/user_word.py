@@ -484,9 +484,12 @@ class UserWord(db.Model):
         other_feedback,
         time: datetime = None,
         wrong_answers=None,
+        is_retry: bool = False,
     ):
         """wrong_answers: what the learner typed or picked in each wrong
-        attempt, in order (see ExerciseWrongAnswer)."""
+        attempt, in order (see ExerciseWrongAnswer).
+        is_retry: in-session quick retry or missed-word drill; records the
+        exercise for history/analytics without advancing spaced repetition."""
         from zeeguu.core.model import ExerciseSource, ExerciseOutcome
 
         source = ExerciseSource.find_or_create(db_session, exercise_source)
@@ -504,8 +507,14 @@ class UserWord(db.Model):
         # deleted") and the answer was lost -- about once a day in Sep 2026.
         bookmark = self.preferred_bookmark
         user = self.user
-        scheduler = self.get_scheduler()
-        scheduler.update(db_session, self, exercise_outcome, time, source=exercise_source)
+        # An in-session quick retry or missed-word drill reinforces encoding
+        # right after a miss, so it must not undo the miss or advance SRS.
+        # Removing the word (OTHER_FEEDBACK) still applies.
+        if not is_retry or exercise_outcome == ExerciseOutcome.OTHER_FEEDBACK:
+            scheduler = self.get_scheduler()
+            scheduler.update(
+                db_session, self, exercise_outcome, time, source=exercise_source
+            )
         practiced = self._survivor_of_validation(bookmark)
         if exercise_outcome == ExerciseOutcome.OTHER_FEEDBACK:
             practiced._choose_from_exercise_feedback(db_session, other_feedback)
@@ -531,7 +540,11 @@ class UserWord(db.Model):
             from zeeguu.core.model import ExerciseWrongAnswer
             ExerciseWrongAnswer.add_all(db_session, exercise, wrong_answers)
 
-        if source.source != "DAILY_AUDIO_LESSON" and exercise.is_correct():
+        if (
+            not is_retry
+            and source.source != "DAILY_AUDIO_LESSON"
+            and exercise.is_correct()
+        ):
             from zeeguu.core import events
             events.exercise_correct.send(None, user_id=user.id, db_session=db_session)
 
@@ -540,7 +553,8 @@ class UserWord(db.Model):
         # Context-free exercises never display the word's sentence, so rotating
         # on them would skip the current sentence before the learner ever saw it.
         should_rotate = (
-            bool(exercise_outcome)
+            not is_retry
+            and bool(exercise_outcome)
             and source.source not in self.CONTEXT_FREE_EXERCISE_SOURCES
             and exercise_outcome != ExerciseOutcome.OTHER_FEEDBACK
             and practiced.learned_time is None
