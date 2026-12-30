@@ -11,7 +11,10 @@ from zeeguu.core.model.user import User
 from zeeguu.api.utils.route_wrappers import cross_domain, requires_session
 from zeeguu.api.utils.input_limits import abort_if_too_long, MAX_PHRASE_CHARS
 from zeeguu.api.utils.json_result import json_result
-from zeeguu.api.utils.parse_json_boolean import parse_json_boolean
+from zeeguu.api.utils.parse_json_boolean import (
+    get_boolean_from_params,
+    parse_json_boolean,
+)
 from . import api, db_session
 from flask import request
 
@@ -205,6 +208,7 @@ def report_exercise_outcome():
     :param user_word_id: the user_word for which the data is reported
     :param session_id: assuming that the exercise submitter knows which session is this exercise part of
     :param wrong_answers: optional JSON list of what the learner typed or picked in each wrong attempt, in order
+    :param is_retry: optional "true"/"false" — when true, records the exercise without advancing spaced repetition
     :return:
     """
 
@@ -219,6 +223,7 @@ def report_exercise_outcome():
     # empty or non-numeric value instead of raising.
     session_id = request.form.get("session_id", type=int)
     wrong_answers = _parse_wrong_answers(request.form.get("wrong_answers"))
+    is_retry = get_boolean_from_params(request.form, "is_retry", default=False)
 
     if not solving_speed.isdigit():
         solving_speed = 0
@@ -238,6 +243,7 @@ def report_exercise_outcome():
             session_id,
             other_feedback,
             wrong_answers=wrong_answers,
+            is_retry=is_retry,
         )
 
         return "OK"
