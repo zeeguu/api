@@ -16,12 +16,15 @@ def _session(user, day, minutes):
     )
 
 
-def test_engaged_users_have_ten_minutes_or_three_days(client):
+def test_engaged_users_have_thirty_minutes_or_three_days(client):
     from zeeguu.api.endpoints.user_stats import _compute_active_users_for_month
 
     with client.application.app_context():
         one_long_visit = UserRule().user
-        _session(one_long_visit, day=2, minutes=15)
+        _session(one_long_visit, day=2, minutes=35)
+
+        one_medium_visit = UserRule().user
+        _session(one_medium_visit, day=2, minutes=15)
 
         three_short_days = UserRule().user
         for day in (1, 5, 9):
@@ -37,7 +40,7 @@ def test_engaged_users_have_ten_minutes_or_three_days(client):
         db.session.commit()
 
         counts = _compute_active_users_for_month(MONTH_START, MONTH_END)
-        assert counts.active == 4
+        assert counts.active == 5
         assert counts.engaged == 2
 
 

@@ -1691,10 +1691,10 @@ def user_stats_platform_dashboard(platform_id):
     return admin_html_response(html)
 
 
-# An engaged user has, within the month, >= 10 minutes of sessions in total
+# An engaged user has, within the month, >= 30 minutes of sessions in total
 # or sessions on >= 3 distinct days. It leaves out one-off visits and the
 # accounts made to try the app out.
-ENGAGED_MIN_MS = 10 * 60 * 1000
+ENGAGED_MIN_MS = 30 * 60 * 1000
 ENGAGED_MIN_DAYS = 3
 
 
@@ -1756,8 +1756,8 @@ def _compute_active_users_for_month(month_start, month_end):
     return MonthlyActiveUsers(active=active or 0, engaged=int(engaged or 0))
 
 
-# Cached months computed before this are recomputed (bookmarks stopped counting)
-MAU_DEFINITION_CHANGED = datetime(2026, 10, 15)
+# Cached months computed before this are recomputed (engaged: 10 -> 30 minutes)
+MAU_DEFINITION_CHANGED = datetime(2026, 12, 31)
 
 
 def get_monthly_active_users(months=12):
@@ -2071,7 +2071,7 @@ def monthly_active_users_page():
 {chart_bars}
             </div>
             <div class="legend">
-                <span><span class="legend-swatch" style="background: #1f5f8b;"></span>Engaged: 10+ minutes or 3+ days in the month</span>
+                <span><span class="legend-swatch" style="background: #1f5f8b;"></span>Engaged: 30+ minutes or 3+ days in the month</span>
                 <span><span class="legend-swatch" style="background: #aed6f1;"></span>Other active users</span>
             </div>
         </div>
