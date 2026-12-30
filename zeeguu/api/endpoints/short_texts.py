@@ -31,7 +31,7 @@ from zeeguu.core.model.language import Language
 from . import api, db_session
 
 
-def _log(user, event, short_text, extra=None):
+def log_short_text_event(user, event, short_text, extra=None):
     """user_short_text keeps when a text was first and last opened, and loses
     both when the learner removes it. Never the text itself: it can be a
     private message."""
@@ -168,9 +168,9 @@ def can_translate_whole(text):
     return len(text.split()) <= MAX_WORDS_FOR_WHOLE_TEXT_TRANSLATION
 
 
-def _users_short_text_or_404(user, short_text_id):
-    # Only learners who brought a text can read it: it is often someone
-    # else's message, never public.
+def users_short_text_or_404(user, short_text_id):
+    # Only learners who have a text can read it: it is often someone else's
+    # message. Others need a link from one of them (public_short_text.py).
     row = UserShortText.find(user, short_text_id)
     if not row:
         flask.abort(404, "Text not found")
@@ -207,15 +207,15 @@ def short_text_add():
             return make_error(406, "Couldn't tell the language of this text.")
 
     short_text = ShortText.find_or_create(db_session, text, language)
-    UserShortText.add(db_session, user, short_text)
+    row = UserShortText.add(db_session, user, short_text)
 
     instead_of = request.form.get("instead_of", type=int)
     if instead_of and instead_of != short_text.id:
         replaced = UserShortText.find(user, instead_of)
         if replaced:
-            db_session.delete(replaced)
+            replaced.replace_with(db_session, row)
 
-    _log(user, EVENT_SHORT_TEXT_ADDED, short_text, {"instead_of": instead_of})
+    log_short_text_event(user, EVENT_SHORT_TEXT_ADDED, short_text, {"instead_of": instead_of})
     db_session.commit()
     return json_result({"id": short_text.id})
 
@@ -255,9 +255,9 @@ def short_text_list():
 def short_text_touch(short_text_id):
     """Record reopening a text whose content the client already has."""
     user = User.find_by_id(flask.g.user_id)
-    row = _users_short_text_or_404(user, short_text_id)
+    row = users_short_text_or_404(user, short_text_id)
     UserShortText.add(db_session, user, row.short_text)  # back to the top of the list
-    _log(user, EVENT_SHORT_TEXT_OPENED, row.short_text)
+    log_short_text_event(user, EVENT_SHORT_TEXT_OPENED, row.short_text)
     db_session.commit()
     return "OK"
 
@@ -273,9 +273,9 @@ def short_text_get(short_text_id):
     line) and the learner's past bookmarks in it.
     """
     user = User.find_by_id(flask.g.user_id)
-    row = _users_short_text_or_404(user, short_text_id)
+    row = users_short_text_or_404(user, short_text_id)
     UserShortText.add(db_session, user, row.short_text)  # back to the top of the list
-    _log(user, EVENT_SHORT_TEXT_OPENED, row.short_text)
+    log_short_text_event(user, EVENT_SHORT_TEXT_OPENED, row.short_text)
     db_session.commit()
 
     short_text = row.short_text
@@ -309,7 +309,7 @@ def short_text_forget(short_text_id):
     it. Words learned from it stay.
     """
     user = User.find_by_id(flask.g.user_id)
-    _users_short_text_or_404(user, short_text_id).forget(db_session)
+    users_short_text_or_404(user, short_text_id).forget(db_session)
     db_session.commit()
     return "OK"
 
@@ -328,7 +328,7 @@ def short_text_translate(short_text_id, to_lang_code):
     if to_lang_code not in Language.LANGUAGE_NAMES:
         return make_error(406, f"Unknown language '{to_lang_code}'.")
     user = User.find_by_id(flask.g.user_id)
-    short_text = _users_short_text_or_404(user, short_text_id).short_text
+    short_text = users_short_text_or_404(user, short_text_id).short_text
     if not can_translate_whole(short_text.content):
         return make_error(
             422,
@@ -344,7 +344,7 @@ def short_text_translate(short_text_id, to_lang_code):
     )
     if translation is None:
         return make_error(502, "Could not translate this text right now.")
-    _log(user, EVENT_SHORT_TEXT_TRANSLATED, short_text, {"to": to_lang_code})
+    log_short_text_event(user, EVENT_SHORT_TEXT_TRANSLATED, short_text, {"to": to_lang_code})
     db_session.commit()
     return json_result({"translation": translation})
 

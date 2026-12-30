@@ -250,15 +250,23 @@ def public_translate(code, to_lang_code):
     located = _word_and_sentence(article, position)
     if located is None:
         return json_result({"error": "Bad position"}), 400
+    return translation_at_position({"article_id": article.id}, position, located, article.language, to_language)
+
+
+def translation_at_position(owner, position, located, language, to_language):
+    """The response for one word of a public text: a correction, the cached
+    translation, or a new one, which counts against the day's ceiling. `owner`
+    is whose text it is, as PublicTranslation takes it; `located` the word and
+    its sentence."""
     word, sentence = located
 
     # A reader's accepted correction of this word in this sentence beats the
     # machine translation, also one cached here before the correction was made
-    correction = TranslationCorrection.best_for(word, sentence, article.language_id, to_language.id)
+    correction = TranslationCorrection.best_for(word, sentence, language.id, to_language.id)
     if correction:
         return json_result({"translation": correction.translation, "source": TranslationService.CORRECTION, "alternatives": None})
 
-    cached = PublicTranslation.find(article.id, position, to_language.id)
+    cached = PublicTranslation.find(owner, position, to_language.id)
     if cached:
         return json_result(cached.as_response())
 
@@ -266,17 +274,17 @@ def public_translate(code, to_lang_code):
         return json_result({"error": "Too many translations today"}), 429
 
     if IS_DEV_SKIP_TRANSLATION:
-        result = {"translation": f"T-({to_lang_code})-'{word}'", "source": "DEV_SKIP"}
+        result = {"translation": f"T-({to_language.code})-'{word}'", "source": "DEV_SKIP"}
     else:
         is_separated = position["partner_token_i"] >= 0
         result = get_best_translation(
-            word, sentence, article.language.code, to_language.code, is_separated, sentence if is_separated else None
+            word, sentence, language.code, to_language.code, is_separated, sentence if is_separated else None
         )
     if not result or not result.get("translation"):
-        log(f"[PUBLIC-TRANSLATE] no translation for '{word}' in article {article.id}")
+        log(f"[PUBLIC-TRANSLATE] no translation for a word in {owner}")
         return json_result({"error": "No translation found"}), 404
 
-    row = PublicTranslation.store(db_session, article.id, position, to_language.id, result)
+    row = PublicTranslation.store(db_session, owner, position, to_language.id, result)
     db_session.commit()
     return json_result(row.as_response())
 
@@ -293,7 +301,13 @@ def _position_from(body):
     is_summary_part = isinstance(part, str) and SUMMARY_PART.match(part)
     if part != "title" and not is_summary_part and not (isinstance(part, int) and part > 0):
         return None
-    position = {"part": str(part)}
+    span = span_from(body)
+    return span and {"part": str(part), **span}
+
+
+def span_from(body):
+    """The words a request points at within a part, or None if malformed."""
+    position = {}
     for field in _POSITION_FIELDS:
         value = body.get(field)
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
@@ -319,7 +333,7 @@ def _word_and_sentence(article, position):
         paragraphs = _summary_part_tokens(article, *summary_part.groups())
         if paragraphs is None:
             return None
-        return _word_and_sentence_in(paragraphs, position)
+        return word_and_sentence_in(paragraphs, position)
 
     content = article.get_tokenized_content()
     if position["part"] == "title":
@@ -334,7 +348,7 @@ def _word_and_sentence(article, position):
         if fragment is None:
             return None
         paragraphs = fragment["tokens"]
-    return _word_and_sentence_in(paragraphs, position)
+    return word_and_sentence_in(paragraphs, position)
 
 
 def _summary_part_tokens(article, kind, level_row_id):
@@ -349,7 +363,7 @@ def _summary_part_tokens(article, kind, level_row_id):
     return summary_tokens if kind == "summary" else title_tokens
 
 
-def _word_and_sentence_in(paragraphs, position):
+def word_and_sentence_in(paragraphs, position):
     sentence = [
         token
         for paragraph in paragraphs

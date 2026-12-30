@@ -1,10 +1,8 @@
-import secrets
-import string
-
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, func
 from sqlalchemy.orm import relationship
 
 from zeeguu.core.model.db import db
+from zeeguu.core.model.public_code import new_public_code
 from zeeguu.core.model.race_safe import find_or_create
 
 
@@ -27,10 +25,6 @@ class ArticlePublicCode(db.Model):
     __tablename__ = "article_public_code"
     __table_args__ = {"mysql_collate": "utf8_bin"}
 
-    CODE_LENGTH = 10
-    # No "-" or "_": chat apps tend to cut them off the end of a link.
-    ALPHABET = string.ascii_letters + string.digits
-
     # A code must not keep an article alive: it cascades with the nightly prune.
     article_id = Column(Integer, ForeignKey("article.id", ondelete="CASCADE"), primary_key=True)
     code = Column(String(16), unique=True, nullable=False)
@@ -48,7 +42,7 @@ class ArticlePublicCode(db.Model):
             dict(article_id=article_id),
             lambda: cls(
                 article_id=article_id,
-                code="".join(secrets.choice(cls.ALPHABET) for _ in range(cls.CODE_LENGTH)),
+                code=new_public_code(),
             ),
         )
 

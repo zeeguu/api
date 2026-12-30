@@ -30,6 +30,7 @@ from zeeguu.core.model.bookmark_context import BookmarkContext
 from zeeguu.core.model.caption_tokenization_cache import CaptionTokenizationCache
 from zeeguu.core.model.level_adapted_article_text import LevelAdaptedArticleText
 from zeeguu.core.model.lesson_dialogue_text import LessonDialogueText
+from zeeguu.core.model.public_translation import PublicTranslation
 from zeeguu.core.model.short_text import ShortText
 from zeeguu.core.model.source import Source
 
@@ -78,6 +79,11 @@ def clear_rebuildable(session, language):
     """Drop the tokens that are rebuilt on next read: articles, video captions, pasted texts, lesson dialogues."""
     ArticleTokenizationCache.delete_for_language(session, language.code)
     CaptionTokenizationCache.delete_for_language(session, language.code)
+    # Kept by token position, which new tokens can shift. Before the tokens go:
+    # _short_texts finds only texts that have them.
+    PublicTranslation.query.filter(
+        PublicTranslation.short_text_id.in_(_short_texts(language).with_entities(ShortText.id).scalar_subquery())
+    ).delete(synchronize_session=False)
     _short_texts(language).update(
         {ShortText.tokenized_paragraphs: None}, synchronize_session=False
     )

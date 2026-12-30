@@ -54,7 +54,7 @@ SELECT cohort_id, user_id FROM user_cohort_map WHERE cohort_id IN (605, 607, 609
 | `OPEN ARTICLE` | client; value **new** | where it was opened from (see below) | `UMR` |
 | `KEYWORD_ADDED`, `KEYWORD_REMOVED` | server, **new** | the keyword | `{"search_id", "language_id"}` |
 | `SUBSCRIBE_TO_SEARCH`, `UNSUBSCRIBE_FROM_SEARCH` | client, older | the keyword | `news` / `evergreen` / empty |
-| `SHORT_TEXT_ADDED`, `SHORT_TEXT_OPENED`, `SHORT_TEXT_TRANSLATED` | server, **new** | short_text id | `{"language", "words"}` (`"instead_of"`, `"to"`); never the text |
+| `SHORT_TEXT_ADDED`, `SHORT_TEXT_OPENED`, `SHORT_TEXT_TRANSLATED`, `SHORT_TEXT_SHARED` | server, **new** | short_text id | `{"language", "words"}` (`"instead_of"`, `"from_link"`, `"to"`); never the text |
 
 `PREFERENCE_CHANGED` covers `study_reminder_enabled`, `study_reminder_time`,
 `notifications_permission`, `daily_goal_minutes` and `audio_lesson_minutes`.
@@ -307,7 +307,9 @@ shared between learners who bring the same one) and `user_short_text`
 the text, and with it these dates). `SHORT_TEXT_ADDED` (server) logs each text
 brought in, `SHORT_TEXT_OPENED` each open in the text reader (bringing a text
 in opens it, so an add is followed by an open), `SHORT_TEXT_TRANSLATED` a
-whole-text translation. Words tapped in it are `TRANSLATE TEXT` / `SPEAK TEXT`
+whole-text translation, `SHORT_TEXT_SHARED` making a link to a text (once per
+text). A text opened through someone's link is an add with `"from_link": true`.
+Words tapped in it are `TRANSLATE TEXT` / `SPEAK TEXT`
 with `extra_data` `short_text` and the text's `source_id`, and bookmarks.
 
 ```sql

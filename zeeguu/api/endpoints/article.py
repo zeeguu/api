@@ -89,11 +89,30 @@ def _fetch_preview_image(url):
         return None
 
 
-def _og_preview_html(og_title, description, page_url, image_url):
+def cut_for_preview(text):
+    """Text on one line, cut at a word near 200 characters."""
+    text = " ".join(text.split())
+    return text if len(text) <= 200 else text[:200].rsplit(" ", 1)[0] + "…"
+
+
+def _og_image_tags(image_url, title):
+    """The big-picture card, or without an image the compact one, all text."""
+    if not image_url:
+        return '<meta name="twitter:card" content="summary">'
+    image = escape(image_url)
+    return f"""<meta property="og:image" content="{image}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{title}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="{image}">"""
+
+
+def og_preview_html(og_title, description, page_url, image_url=None):
     title = escape(og_title)
     desc = escape(description)
     url = escape(page_url)
-    image = escape(image_url)
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -106,20 +125,14 @@ def _og_preview_html(og_title, description, page_url, image_url):
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{desc}">
 <meta property="og:url" content="{url}">
-<meta property="og:image" content="{image}">
-<meta property="og:image:type" content="image/jpeg">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="{title}">
-<meta name="twitter:card" content="summary_large_image">
+{_og_image_tags(image_url, title)}
 <meta name="twitter:title" content="{title}">
 <meta name="twitter:description" content="{desc}">
-<meta name="twitter:image" content="{image}">
 <link rel="canonical" href="{url}">
 <meta http-equiv="refresh" content="0; url={url}">
 </head>
 <body>
-<p>Opening this article on Zeeguu… <a href="{url}">Continue</a>.</p>
+<p>Opening on Zeeguu… <a href="{url}">Continue</a>.</p>
 </body>
 </html>
 """
@@ -196,10 +209,8 @@ def shared_summary_preview_by_code(code):
 
 
 def _summary_preview_description(summary):
-    """The summary itself, cut at a word near 200 characters, for og:description."""
-    text = " ".join(summary.split())
-    if len(text) > 200:
-        text = text[:200].rsplit(" ", 1)[0] + "…"
+    """The summary itself, for og:description."""
+    text = cut_for_preview(summary)
     return f"AI summary: {text}" if text else "AI summary. Read on Zeeguu."
 
 
@@ -215,7 +226,7 @@ def _article_preview_response(article, page_url, summary=None):
     except Exception as e:
         log(f"[shared_article_preview] card warm failed for {article_id}: {e}")
     response = flask.Response(
-        _og_preview_html(og_title, description, page_url, image_url), mimetype="text/html")
+        og_preview_html(og_title, description, page_url, image_url), mimetype="text/html")
     response.headers["Cache-Control"] = "public, max-age=3600"
     return response
 

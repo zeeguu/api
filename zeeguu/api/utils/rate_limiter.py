@@ -232,6 +232,9 @@ RATE_LIMITS = {
     # Content fetch: cheap once the article is tokenized, but a cold article
     # triggers Stanza tokenization, so don't let one host walk the id space.
     "endpoints.public_article": Limit("60 per minute;600 per hour"),
+    # The same two for a learner's short text shared by link.
+    "endpoints.public_translate_short_text": Limit("20 per minute;60 per hour;200 per day"),
+    "endpoints.public_short_text": Limit("60 per minute;600 per hour"),
     # Link lookups: codes are 62^10, so this isn't about guessing -- just the
     # same backstop as every other public endpoint.
     "endpoints.article_link_info": Limit("60 per minute;600 per hour"),
