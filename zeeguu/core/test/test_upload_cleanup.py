@@ -33,7 +33,7 @@ class CleanupUploadTest(TestCase):
     def test_the_upload_keeps_only_the_story(self):
         session = SimpleNamespace(added=[], add=lambda o: session.added.append(o), commit=lambda: None)
         upload = SimpleNamespace(
-            id=7, title="Slanger", language=SimpleNamespace(code="da"), raw_html=PAGE,
+            id=7, user_id=3, title="Slanger", language=SimpleNamespace(code="da"), raw_html=PAGE,
             text_content="Slanger Før. Hov! Her ligger et element. Se slangen. Annonce: Efter, med fed tekst. Læs også",
         )
         upload.markdown_from_html = lambda: "## Slanger\n\nFør.\n\nAnnonce:\n\nEfter, med fed tekst.\n\n## \\ Læs også"

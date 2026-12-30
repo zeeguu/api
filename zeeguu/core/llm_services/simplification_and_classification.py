@@ -29,7 +29,8 @@ from .deepseek_client import DeepSeekAPIError, deepseek_chat
 from .haiku_client import HAIKU_MODEL, haiku_completion_or_raise
 from .prompts.level_simplification import text_with_paragraphs
 from .generators import ADAPTIVE_SIMPLIFICATION, ASSESS_AND_SUMMARIZE, GENERATORS
-from zeeguu.core.llm_services import models
+from zeeguu.core.llm_services import ledger, models
+from zeeguu.core.llm_services.ledger_labels import LLMTask
 
 
 class ProviderUnavailable(Exception):
@@ -146,15 +147,16 @@ def _generators_in_order(feature, provider=None):
 def _call_generator(
     generator, target_language, prompt_fields, correction, max_tokens, timeout, stop
 ):
-    return _call_simplification_llm(
-        generator.prompt(target_language).format(**prompt_fields) + correction,
-        generator.provider,
-        _api_key_for(generator.provider),
-        max_tokens,
-        timeout,
-        stop=stop,
-        model=generator.model,
-    )
+    with ledger.prompt_version(generator.prompt_version):
+        return _call_simplification_llm(
+            generator.prompt(target_language).format(**prompt_fields) + correction,
+            generator.provider,
+            _api_key_for(generator.provider),
+            max_tokens,
+            timeout,
+            stop=stop,
+            model=generator.model,
+        )
 
 
 def _run_generators(
@@ -421,6 +423,7 @@ def _without_wrong_language_summaries(assessment: dict, mismatches: list) -> dic
     return result
 
 
+@ledger.llm_task(LLMTask.ARTICLE_ASSESSMENT)
 def assess_and_summarize(
     title: str,
     content: str,
@@ -971,6 +974,7 @@ def _parse_adaptive_response(result: str, provider: str, model_name: str) -> dic
     }
 
 
+@ledger.llm_task(LLMTask.ARTICLE_SIMPLIFICATION)
 def simplify_article_adaptive_levels(
     title: str,
     content: str,

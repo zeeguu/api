@@ -14,7 +14,8 @@ from zeeguu.core.language.generate_in_language import (
 )
 from zeeguu.core.llm_services.deepseek_client import deepseek_chat, deepseek_completion
 from zeeguu.core.llm_services.haiku_client import HAIKU_MODEL, haiku_completion
-from zeeguu.core.llm_services import models
+from zeeguu.core.llm_services import ledger, models
+from zeeguu.core.llm_services.ledger_labels import LLMTask
 from zeeguu.core.llm_services.generators import GENERATORS, LEVEL_SIMPLIFICATION
 from zeeguu.core.model.language import Language
 from zeeguu.core.llm_services.prompts.level_simplification import paragraphs
@@ -223,6 +224,7 @@ class SimplificationService:
         )
         return (None, None, None)  # No assessment possible
 
+    @ledger.llm_task(LLMTask.ARTICLE_SIMPLIFICATION)
     def simplify_text(
         self,
         title: str,
@@ -257,7 +259,8 @@ class SimplificationService:
             prompt = generator.prompt(language_code, title, content, target_level)
 
             def generate(correction):
-                reply = complete(prompt + correction, model=generator.model)
+                with ledger.prompt_version(generator.prompt_version):
+                    reply = complete(prompt + correction, model=generator.model)
                 if not reply:
                     raise Exception(f"{generator.model} returned no simplification")
                 return parse_level_reply(reply, expected_paragraphs)

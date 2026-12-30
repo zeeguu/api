@@ -22,6 +22,9 @@ class LLMTask(enum.Enum):
     DIALOGUE_LESSON = "dialogue_lesson"
     A0_DIALOGUE_LESSON = "a0_dialogue_lesson"
     LESSON_CORRECTNESS = "lesson_correctness"
+    ARTICLE_ASSESSMENT = "article_assessment"  # the crawl's assess + summarize
+    ARTICLE_SIMPLIFICATION = "article_simplification"
+    UPLOAD_CLEANUP = "upload_cleanup"
 
 
 class LLMCheck(enum.Enum):
