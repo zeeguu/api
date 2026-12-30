@@ -1,17 +1,22 @@
 import json
 
+from zeeguu.api.mcp.tools import MCP_MS_PER_WORD, MCP_SESSION_IDLE_MINUTES
 from zeeguu.api.test.fixtures import logged_in_client as client
+from zeeguu.core.constants import PLATFORM_MCP, PLATFORM_WEB_DESKTOP
 from zeeguu.core.model import (
     Exercise,
     ExerciseSource,
     Language,
     TranslationService,
     User,
+    UserExerciseSession,
     UserWord,
 )
 from zeeguu.core.model.db import db
 from zeeguu.core.model.oauth_app_session import OAuthAppSession
 from zeeguu.core.model.user_word import StudyChoice
+from zeeguu.core.user_statistics.activity_time import activity_time
+from zeeguu.core.user_statistics.session_history import session_history
 from zeeguu.core.word_scheduling import BasicSRSchedule
 
 CLAUDE_CLIENT_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata"
@@ -287,6 +292,8 @@ def test_report_practice_records_batch_outcomes_and_modes(client):
     user.learned_language = Language.find_or_create("da")
     user.native_language = Language.find_or_create("en")
     db.session.commit()
+    user_id = user.id
+    da_id = user.learned_language.id
 
     token = _make_token(client, scope="read write")
     uw_correct = _add_word_via_mcp(client, token, "cykel", "bicycle")
@@ -347,6 +354,122 @@ def test_report_practice_records_batch_outcomes_and_modes(client):
     easy_uw = UserWord.query.get(uw_easy)
     assert easy_uw.study_choice == StudyChoice.KNOWN
     assert BasicSRSchedule.find_by_user_word(easy_uw) is None
+
+    # One MCP exercise session created with 20s/word, linked to all 4 exercises,
+    # and visible in activity_time (while solving_speed remains 0).
+    sessions = UserExerciseSession.query.filter_by(user_id=user_id).all()
+    assert len(sessions) == 1
+    assert sessions[0].platform == PLATFORM_MCP
+    assert sessions[0].language_id == da_id
+    assert sessions[0].client_name == "Claude"
+    assert sessions[0].duration == 4 * MCP_MS_PER_WORD
+    assert ex_correct.session_id == sessions[0].id
+    assert ex_correct.solving_speed == 0
+    assert ex_hint.session_id == sessions[0].id
+    assert ex_wrong.session_id == sessions[0].id
+
+    from datetime import datetime, timedelta
+
+    rows = activity_time(
+        user_id,
+        da_id,
+        datetime.now() - timedelta(hours=1),
+        datetime.now() + timedelta(hours=1),
+    )
+    exercise_rows = [r for r in rows if r["session_type"] == "exercise"]
+    assert len(exercise_rows) == 1
+    assert exercise_rows[0]["duration"] == 4 * MCP_MS_PER_WORD
+
+    history = session_history(
+        user_id,
+        da_id,
+        datetime.now() - timedelta(hours=1),
+        datetime.now() + timedelta(hours=1),
+    )
+    exercise_history = [s for s in history if s["session_type"] == "exercise"]
+    assert len(exercise_history) == 1
+    assert exercise_history[0]["client_name"] == "Claude"
+
+
+def test_report_practice_extends_recent_mcp_session_and_splits_after_idle(client):
+    from datetime import datetime, timedelta
+
+    user = User.find(client.email)
+    user.learned_language = Language.find_or_create("da")
+    user.native_language = Language.find_or_create("en")
+    db.session.commit()
+    user_id = user.id
+    da_id = user.learned_language.id
+
+    # An existing web session must never be extended by MCP reports
+    web_session = UserExerciseSession(
+        user_id,
+        datetime.now(),
+        platform=PLATFORM_WEB_DESKTOP,
+        language_id=da_id,
+    )
+    web_session.duration = 5000
+    db.session.add(web_session)
+    db.session.commit()
+    web_session_id = web_session.id
+
+    token = _make_token(client, scope="read write")
+    uw1 = _add_word_via_mcp(client, token, "stol", "chair")
+    uw2 = _add_word_via_mcp(client, token, "bord", "table")
+    uw3 = _add_word_via_mcp(client, token, "lampe", "lamp")
+
+    # First report starts a fresh MCP session (+20s)
+    r1 = _rpc(
+        client,
+        token,
+        "tools/call",
+        {"name": "report_practice", "arguments": {"results": [{"user_word_id": uw1, "outcome": "correct"}]}},
+        req_id=40,
+    )
+    assert r1.status_code == 200
+
+    # Second report within 15 min extends the same MCP session (+20s -> 40s)
+    r2 = _rpc(
+        client,
+        token,
+        "tools/call",
+        {"name": "report_practice", "arguments": {"results": [{"user_word_id": uw2, "outcome": "wrong"}]}},
+        req_id=41,
+    )
+    assert r2.status_code == 200
+
+    mcp_sessions = (
+        UserExerciseSession.query.filter_by(user_id=user_id, platform=PLATFORM_MCP)
+        .order_by(UserExerciseSession.id.asc())
+        .all()
+    )
+    assert len(mcp_sessions) == 1
+    assert mcp_sessions[0].duration == 2 * MCP_MS_PER_WORD
+    assert UserExerciseSession.query.get(web_session_id).duration == 5000
+
+    # Age the MCP session past the idle window -> next report starts a new session
+    mcp_sessions[0].last_action_time = datetime.now() - timedelta(
+        minutes=MCP_SESSION_IDLE_MINUTES + 5
+    )
+    db.session.commit()
+
+    r3 = _rpc(
+        client,
+        token,
+        "tools/call",
+        {"name": "report_practice", "arguments": {"results": [{"user_word_id": uw3, "outcome": "correct"}]}},
+        req_id=42,
+    )
+    assert r3.status_code == 200
+
+    mcp_sessions = (
+        UserExerciseSession.query.filter_by(user_id=user_id, platform=PLATFORM_MCP)
+        .order_by(UserExerciseSession.id.asc())
+        .all()
+    )
+    assert len(mcp_sessions) == 2
+    assert mcp_sessions[0].duration == 2 * MCP_MS_PER_WORD
+    assert mcp_sessions[1].duration == MCP_MS_PER_WORD
 
 
 def test_report_practice_production_graduates_level_4_word(client):
@@ -415,6 +538,7 @@ def test_report_practice_hides_foreign_word_and_rejects_bad_input(client):
     user.learned_language = Language.find_or_create("da")
     user.native_language = Language.find_or_create("en")
     db.session.commit()
+    user_id = user.id
 
     # Create a second user with their own word
     other = User(
@@ -468,6 +592,7 @@ def test_report_practice_hides_foreign_word_and_rejects_bad_input(client):
         "error": "Word not found",
     }
     assert Exercise.query.filter_by(user_word_id=other_uw_id).count() == 0
+    assert UserExerciseSession.query.filter_by(user_id=user_id, platform=PLATFORM_MCP).count() == 0
 
     # Invalid outcome returns MCP tool error without mutating anything
     bad = _rpc(

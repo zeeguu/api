@@ -447,6 +447,7 @@ def _exercise_sessions(user_id, language_id, from_date, to_date):
                 "accuracy": round(correct / total * 100),
                 "interruptions": count,
                 "focus_level": _calculate_focus_level(count, es.duration),
+                "client_name": es.client_name,
                 # as for reading sessions
                 "away": away.during(es) + away.idle(es),
                 "idle_tracked": away.idle_tracked(es),

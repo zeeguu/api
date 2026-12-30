@@ -38,11 +38,25 @@ class UserExerciseSession(db.Model):
     language_id = db.Column(db.Integer, db.ForeignKey(Language.id), nullable=True)
     language = db.relationship(Language)
 
-    def __init__(self, user_id, start_time, current_time=None, platform=None, language_id=None):
+    # External OAuth/MCP client name (e.g. "Claude", "ChatGPT") for sessions
+    # recorded via /mcp, kept directly on the session so history survives
+    # disconnecting the app.
+    client_name = db.Column(db.String(64), nullable=True)
+
+    def __init__(
+        self,
+        user_id,
+        start_time,
+        current_time=None,
+        platform=None,
+        language_id=None,
+        client_name=None,
+    ):
         self.user_id = user_id
         self.is_active = False
         self.platform = platform
         self.language_id = language_id
+        self.client_name = client_name
 
         # When we want to emulate an event happening in a particular moment in the past or in the future,
         #   we can provide the current_time variable to override the datetime.now()

@@ -8,6 +8,7 @@ Tools exposed:
 """
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from zeeguu.api.oauth.token_auth import OAuthPrincipal
@@ -16,11 +17,13 @@ from zeeguu.core.bookmark_operations.add_word_to_study import (
     WordNotInContext,
     add_word_to_study,
 )
+from zeeguu.core.constants import PLATFORM_MCP
 from zeeguu.core.model import (
     ExerciseOutcome,
     ExerciseSource,
     Language,
     User,
+    UserExerciseSession,
     UserWord,
 )
 from zeeguu.core.model.db import db
@@ -30,6 +33,14 @@ DEFAULT_DUE_WORDS_LIMIT = 10
 MAX_DUE_WORDS_LIMIT = 30
 MAX_CONTEXT_CHARS = 2000
 MAX_PRACTICE_RESULTS = 50
+
+# External MCP clients don't share a stopwatch, so each practiced word credits
+# a flat 20 seconds to the learner's MCP exercise session (grouped into the
+# same session when reports arrive within 15 minutes). `exercise.solving_speed`
+# stays 0 so synthetic durations don't pollute reaction-time analytics.
+MCP_SECONDS_PER_WORD = 20
+MCP_MS_PER_WORD = MCP_SECONDS_PER_WORD * 1000
+MCP_SESSION_IDLE_MINUTES = 15
 
 # Map MCP outcome names to (exercise_outcome, other_feedback) for
 # UserWord.report_exercise_outcome. "too_easy" uses Zeeguu's "i_know_this"
@@ -190,6 +201,41 @@ def _handle_get_due_words(
     }
 
 
+def _get_or_create_mcp_exercise_session(
+    user_id: int,
+    language_id: int | None,
+    now: datetime,
+    client_name: str | None = None,
+) -> UserExerciseSession:
+    cutoff = now - timedelta(minutes=MCP_SESSION_IDLE_MINUTES)
+    existing = (
+        UserExerciseSession.query.filter(
+            UserExerciseSession.user_id == user_id,
+            UserExerciseSession.platform == PLATFORM_MCP,
+            UserExerciseSession.language_id == language_id,
+            UserExerciseSession.client_name == client_name,
+            UserExerciseSession.last_action_time >= cutoff,
+        )
+        .order_by(UserExerciseSession.last_action_time.desc())
+        .first()
+    )
+    if existing is not None:
+        return existing
+
+    session = UserExerciseSession(
+        user_id,
+        start_time=now,
+        current_time=now,
+        platform=PLATFORM_MCP,
+        language_id=language_id,
+        client_name=client_name,
+    )
+    session.duration = 0
+    db.session.add(session)
+    db.session.flush()
+    return session
+
+
 def _handle_report_practice(
     user: User,
     principal: OAuthPrincipal,
@@ -234,6 +280,9 @@ def _handle_report_practice(
         source_name = _MODE_SOURCE_MAP[mode_key]
         parsed.append((raw_id, outcome_code, other_feedback, source_name))
 
+    now = datetime.now()
+    client_name = (principal.client_name or "").strip()[:64] or None
+    sessions_by_lang: dict[int | None, UserExerciseSession] = {}
     outcomes = []
     recorded_count = 0
     for user_word_id, outcome_code, other_feedback, source_name in parsed:
@@ -249,13 +298,29 @@ def _handle_report_practice(
             )
             continue
 
+        language_id = (
+            user_word.meaning.origin.language_id
+            if user_word.meaning and user_word.meaning.origin
+            else user.learned_language_id
+        )
+        exercise_session = sessions_by_lang.get(language_id)
+        if exercise_session is None:
+            exercise_session = _get_or_create_mcp_exercise_session(
+                user.id, language_id, now, client_name=client_name
+            )
+            sessions_by_lang[language_id] = exercise_session
+
+        exercise_session.duration = int(exercise_session.duration or 0) + MCP_MS_PER_WORD
+        exercise_session.last_action_time = now
+        db.session.add(exercise_session)
+
         bookmark = user_word.preferred_bookmark
         user_word.report_exercise_outcome(
             db.session,
             source_name,
             outcome_code,
             solving_speed=0,
-            session_id=None,
+            session_id=exercise_session.id,
             other_feedback=other_feedback,
         )
         practiced = user_word._survivor_of_validation(bookmark)
