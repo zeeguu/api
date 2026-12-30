@@ -60,6 +60,21 @@ def test_link_preview_for_preview_bots(client, article_id, link):
     assert f"/shared_article_image/{article_id}.jpg" in html
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/shared_article_preview/999999",
+        "/shared_article_preview/read/wrongCode1",
+        "/shared_article_preview/read/wrongCode1/summary?level=A2",
+        "/shared_text_preview/wrongCode1",
+        "/shared_lesson_preview/no-such-lesson",
+    ],
+)
+def test_preview_of_a_dead_link_is_a_404(client, path):
+    """A redirect to the link itself would loop: nginx routes the bot back here."""
+    assert client.client.get(path).status_code == 404
+
+
 def test_legacy_share_code_translates_to_the_article_code(client, article_id, link):
     user = User.find(client.email)
     db.session.add(ArticleShareLink(code="oldCode123", user_id=user.id, article_id=article_id))

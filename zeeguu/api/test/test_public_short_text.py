@@ -179,7 +179,7 @@ def test_there_is_no_preview_once_the_text_is_removed(client, text_id, link):
     assert _preview(client, link).headers["X-Robots-Tag"] == "noindex"
     _forget(client, text_id)
     response = _preview(client, link)
-    assert response.status_code == 302 and "Training" not in response.data.decode()
+    assert response.status_code == 404 and "Training" not in response.data.decode()
 
 
 def test_deleting_the_account_ends_the_link(client, text_id, link):

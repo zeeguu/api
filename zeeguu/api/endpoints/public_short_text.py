@@ -76,7 +76,7 @@ def shared_text_preview(code):
     page_url = f"{SHARE_WEB_ORIGIN}/text/{code}"
     short_text = UserShortText.find_shared_text(code)
     if not short_text:
-        return flask.redirect(page_url, code=302)
+        return flask.Response("Not found", status=404)  # not a redirect: nginx sends the bot back here
     preview = cut_for_preview(short_text.content)
     is_cut = len(preview) < len(" ".join(short_text.content.split()))
     hint = "Tap for the full interactive text" if is_cut else "Tap for the interactive text"

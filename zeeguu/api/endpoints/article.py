@@ -169,7 +169,7 @@ def shared_article_preview(article_id):
     article = Article.find_by_id(article_id)
     page_url = f"{SHARE_WEB_ORIGIN}/read/article?id={article_id}"
     if not article:
-        return flask.redirect(page_url, code=302)
+        return flask.Response("Not found", status=404)  # not a redirect: nginx sends the bot back here
     return _article_preview_response(article, page_url)
 
 
@@ -183,7 +183,7 @@ def shared_article_preview_by_code(code):
     page_url = f"{SHARE_WEB_ORIGIN}/read/{code}"
     article = ArticlePublicCode.find_article(code)
     if not article:
-        return flask.redirect(page_url, code=302)
+        return flask.Response("Not found", status=404)  # not a redirect: nginx sends the bot back here
     return _article_preview_response(article, page_url)
 
 
@@ -202,7 +202,7 @@ def shared_summary_preview_by_code(code):
         page_url += f"?level={quote(level)}"
     article = ArticlePublicCode.find_article(code)
     if not article:
-        return flask.redirect(page_url, code=302)
+        return flask.Response("Not found", status=404)  # not a redirect: nginx sends the bot back here
     level_row = _summary_level_row(article, level)
     summary = (level_row.summary if level_row else article.summary) or ""
     return _article_preview_response(article, page_url, summary=summary)

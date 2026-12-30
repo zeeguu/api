@@ -304,11 +304,10 @@ def shared_lesson_preview(share_uuid):
     """Preview-bot-facing HTML with Open Graph tags for a shared lesson link.
 
     nginx routes link-preview bots (WhatsApp, Slack, …) hitting zeeguu.org/shared-lesson/<uuid>
-    here; real users get the SPA. A missing lesson (or a human who lands here) is
-    redirected to the app."""
+    here; real users get the SPA."""
     view = lesson_queries.get_shared_lesson_view(share_uuid)
     if view.get("error"):
-        return flask.redirect(f"{SHARE_WEB_ORIGIN}/shared-lesson/{share_uuid}", code=302)
+        return flask.Response("Not found", status=404)  # not a redirect: nginx sends the bot back here
     response = flask.Response(_preview_html(view, share_uuid), mimetype="text/html")
     response.headers["Cache-Control"] = "public, max-age=3600"
     return response
