@@ -178,18 +178,23 @@ def test_retry_outcome_records_exercise_without_advancing_schedule(client):
     level_after_miss = user_word.level
 
     # Quick retry a few cards later: learner gets it right, with is_retry=true.
-    res_retry = client.post(
-        "/report_exercise_outcome",
-        data=dict(
-            outcome="C",
-            source="Recognize_L1W_in_L2T",
-            solving_speed=900,
-            user_word_id=user_word.id,
-            session_id=session_id,
-            is_retry="true",
-        ),
-    )
+    from unittest.mock import patch
+    from zeeguu.core import events
+
+    with patch.object(events.exercise_correct, "send") as mock_correct_event:
+        res_retry = client.post(
+            "/report_exercise_outcome",
+            data=dict(
+                outcome="C",
+                source="Recognize_L1W_in_L2T",
+                solving_speed=900,
+                user_word_id=user_word.id,
+                session_id=session_id,
+                is_retry="true",
+            ),
+        )
     assert res_retry == b"OK"
+    mock_correct_event.assert_not_called()
 
     # Both exercises are logged, but the schedule did not advance.
     exercises = Exercise.query.filter_by(user_word_id=user_word.id).all()

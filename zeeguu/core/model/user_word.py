@@ -540,7 +540,11 @@ class UserWord(db.Model):
             from zeeguu.core.model import ExerciseWrongAnswer
             ExerciseWrongAnswer.add_all(db_session, exercise, wrong_answers)
 
-        if source.source != "DAILY_AUDIO_LESSON" and exercise.is_correct():
+        if (
+            not is_retry
+            and source.source != "DAILY_AUDIO_LESSON"
+            and exercise.is_correct()
+        ):
             from zeeguu.core import events
             events.exercise_correct.send(None, user_id=user.id, db_session=db_session)
 
