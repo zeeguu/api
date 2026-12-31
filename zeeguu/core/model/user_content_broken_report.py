@@ -11,8 +11,8 @@ class UserContentBrokenReport(db.Model):
     row. At most one per user and artifact. Written by
     ContentTrustService.record_report, which also applies it to the trust.
 
-    The general form of UserArticleBrokenReport, which article reports still
-    use: articles have no trust row yet.
+    The general form of UserArticleBrokenReport. Article reports are written to
+    both while they move here (UserArticleBrokenReport.create).
     """
 
     __tablename__ = "user_content_broken_report"

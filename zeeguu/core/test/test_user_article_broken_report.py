@@ -172,3 +172,32 @@ class UserArticleBrokenReportTest(ModelTestMixIn, TestCase):
         )
 
         self.assertIsNone(found)
+
+    def _trust(self):
+        from zeeguu.core.model.content_trust import ContentTrust
+
+        return db.session.get(ContentTrust, self.article.content_trust_id)
+
+    def _content_reports(self):
+        from zeeguu.core.model.user_content_broken_report import UserContentBrokenReport
+
+        return {(r.user_id, r.reason) for r in UserContentBrokenReport.query.all()}
+
+    def test_reports_are_also_content_reports(self):
+        UserArticleBrokenReport.create(db.session, self.user1, self.article, "paywall")
+        UserArticleBrokenReport.create(db.session, self.user1, self.article, "again")
+        self.assertEqual(self._content_reports(), {(self.user1.id, "paywall")})
+        self.assertEqual((self._trust().state, self._trust().report_count), ("unverified", 1))
+
+        _, marked = UserArticleBrokenReport.create(db.session, self.user2, self.article, "cut")
+        self.assertTrue(marked)
+        self.assertEqual((self._trust().state, self._trust().report_count), ("rejected", 2))
+
+    def test_an_articles_earlier_reports_are_copied_at_its_next_one(self):
+        db.session.add(UserArticleBrokenReport(self.user1, self.article, "old"))
+        db.session.commit()
+
+        UserArticleBrokenReport.create(db.session, self.user2, self.article, "new")
+
+        self.assertEqual(self._content_reports(), {(self.user1.id, "old"), (self.user2.id, "new")})
+        self.assertEqual(self._trust().state, "rejected")

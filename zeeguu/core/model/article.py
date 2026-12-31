@@ -188,6 +188,12 @@ class Article(db.Model):
     crawled_at = Column(DateTime, server_default=text("CURRENT_TIMESTAMP"))
     fk_difficulty = Column(Integer)
     broken = Column(Integer)
+
+    # How far it has proven itself (ContentTrust); NULL until its first signal,
+    # which reads as unverified. Written by ContentTrustService.
+    content_trust_id = Column(
+        Integer, ForeignKey("content_trust.id", ondelete="SET NULL"), unique=True, nullable=True
+    )
     deleted = Column(Integer)
     video = Column(Integer)
     content_simhash = Column(UnsignedBigInteger)

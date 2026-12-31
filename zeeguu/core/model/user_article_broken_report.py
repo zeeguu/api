@@ -77,6 +77,8 @@ class UserArticleBrokenReport(db.Model):
         if existing:
             return existing, False
 
+        cls._record_as_content_reports(session, user, article, reason)
+
         # Create new report
         report = cls(user, article, reason)
         session.add(report)
@@ -108,6 +110,24 @@ class UserArticleBrokenReport(db.Model):
 
         session.commit()
         return report, was_marked
+
+    @classmethod
+    def _record_as_content_reports(cls, session, user, article, reason):
+        """
+        Article reports are moving to UserContentBrokenReport, the report of any
+        artifact. Until they have, each is written to both, and an article's
+        earlier reports are copied at its next one (those already there are
+        skipped). article.broken still follows from this table.
+
+        Called before the new report is inserted: the insert takes a shared
+        lock on the article (its foreign key), and two requests that both held
+        one would deadlock when the service locks the article to write to it.
+        """
+        from zeeguu.core.llm_services.content_trust_service import ContentTrustService
+
+        for earlier in cls.all_for_article(session, article):
+            ContentTrustService.record_report(session, article, earlier.user, earlier.reason)
+        ContentTrustService.record_report(session, article, user, reason)
 
     @classmethod
     def find(cls, session, user: User, article: Article):
