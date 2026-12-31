@@ -117,11 +117,9 @@ class UserArticleBrokenReport(db.Model):
         Article reports are moving to UserContentBrokenReport, the report of any
         artifact. Until they have, each is written to both, and an article's
         earlier reports are copied at its next one (those already there are
-        skipped). article.broken still follows from this table.
-
-        Called before the new report is inserted: the insert takes a shared
-        lock on the article (its foreign key), and two requests that both held
-        one would deadlock when the service locks the article to write to it.
+        skipped). article.broken still follows from this table, whose rows also
+        keep a reported article, and so its trust, from being pruned
+        (article_pruning).
         """
         from zeeguu.core.llm_services.content_trust_service import ContentTrustService
 

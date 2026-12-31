@@ -129,7 +129,7 @@ class GeneratedSentenceKeepsCardTest(ModelTestMixIn, TestCase):
         self.assertIs(result, self.user_word)
         self.assertEqual(self.user_word.preferred_bookmark_id, self.example_bookmark.id)
         self.assertIsNone(session.get(ExampleSentenceMisfit, self.example.id))
-        self.assertEqual(session.get(ContentTrust, self.example.content_trust_id).state, "auto_verified")
+        self.assertEqual(ContentTrust.find(session, self.example).state, "auto_verified")
 
 
 class BrokenOwnSentenceTest(ModelTestMixIn, TestCase):

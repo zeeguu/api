@@ -176,7 +176,7 @@ class UserArticleBrokenReportTest(ModelTestMixIn, TestCase):
     def _trust(self):
         from zeeguu.core.model.content_trust import ContentTrust
 
-        return db.session.get(ContentTrust, self.article.content_trust_id)
+        return ContentTrust.find(db.session, self.article)
 
     def _content_reports(self):
         from zeeguu.core.model.user_content_broken_report import UserContentBrokenReport

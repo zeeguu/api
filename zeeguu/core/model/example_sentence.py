@@ -2,7 +2,7 @@ from zeeguu.core.model.db import db
 from zeeguu.core.model.language import Language
 from zeeguu.core.model.user import User
 from zeeguu.core.model.ai_generator import AIGenerator
-from zeeguu.core.model.content_trust import ContentTrust
+from zeeguu.core.model.content_trust import delete_trust_with
 from zeeguu.core.model.meaning import Meaning
 import sqlalchemy
 
@@ -42,12 +42,6 @@ class ExampleSentence(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey(User.id))
     user = db.relationship(User)
     
-    # How far it has proven itself; NULL until its first signal, which reads as
-    # unverified. Written by ContentTrustService.
-    content_trust_id = db.Column(
-        db.Integer, db.ForeignKey(ContentTrust.id, ondelete="SET NULL"), unique=True, nullable=True
-    )
-
     # Timestamps
     created_at = db.Column(db.DateTime, nullable=False, default=db.func.now())
 
@@ -168,3 +162,6 @@ class ExampleSentence(db.Model):
             "source_type": self.source_type,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
+
+
+delete_trust_with(ExampleSentence)

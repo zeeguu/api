@@ -119,5 +119,5 @@ def test_a_bad_example_report_counts_against_the_example(client):
         json=dict(bookmark_id=bookmark.id, exercise_source="Recognize", reason="context_wrong"),
     )
 
-    trust = db.session.get(ContentTrust, ExampleSentence.find_by_id(example_id).content_trust_id)
+    trust = ContentTrust.find(db.session, ExampleSentence.find_by_id(example_id))
     assert (trust.report_count, trust.log_odds) == (1, -1.5)

@@ -1,8 +1,7 @@
 """
 What a signal about a generated artifact does to its trust (ContentTrust).
 
-Works on any model with a nullable `content_trust_id`. Trust is kept as
-log-odds: independent signals add up, and the probability that the artifact is
+Works on a row of any model with an integer `id`. Trust is kept as log-odds: independent signals add up, and the probability that the artifact is
 good is 1 / (1 + e^-log_odds).
 
 | Signal                       | log_odds      | State                                    |
@@ -25,6 +24,7 @@ soon, and never hold it across an LLM call.
 import sqlalchemy
 
 from zeeguu.core.model.content_trust import ContentTrust, ContentTrustUserSignal
+from zeeguu.core.model.race_safe import find_or_create
 from zeeguu.core.model.user_content_broken_report import UserContentBrokenReport
 
 MIN_LOG_ODDS, MAX_LOG_ODDS = -10.0, 10.0
@@ -60,10 +60,10 @@ class ContentTrustService:
         """The user consumed the artifact without reporting it. Counts once
         per user, and not at all for one who reported it."""
         # Most uses are repeats: seen without locking the shared row
-        trust_id = artifact.content_trust_id
-        if trust_id is not None and (
-            _signals(session, trust_id, user, ContentTrustUserSignal.CLEAN_USE).first()
-            or UserContentBrokenReport.find(session, user, trust_id)
+        trust = ContentTrust.find(session, artifact)
+        if trust and (
+            _signals(session, trust.id, user, ContentTrustUserSignal.CLEAN_USE).first()
+            or UserContentBrokenReport.find(session, user, trust.id)
         ):
             return
 
@@ -140,29 +140,16 @@ def _locked_trust(session, artifact):
     one row at once; without the lock one of the two updates would be lost.
     (SQLite ignores FOR UPDATE; tests don't race.)
     """
-    session.flush()  # a new artifact needs its id, and the reads below refresh rows
-    trust_id = artifact.content_trust_id
-    if trust_id is None:
-        # Locking the artifact lets only one request create its row, and a
-        # locking read sees a row committed after this transaction began.
-        model = type(artifact)
-        trust_id = (
-            session.query(model.content_trust_id)
-            .filter(model.id == artifact.id)
-            .with_for_update()
-            .scalar()
-        )
-        if trust_id is None:
-            trust = ContentTrust()
-            session.add(trust)
-            session.flush()
-            artifact.content_trust_id = trust.id
-            session.flush()
-            return trust
-        artifact.content_trust_id = trust_id
+    session.flush()  # a new artifact needs its id, and the read below refreshes the row
+    trust = find_or_create(
+        session,
+        ContentTrust,
+        dict(content_type=artifact.__tablename__, content_id=artifact.id),
+        lambda: ContentTrust(artifact),
+    )
     return (
         session.query(ContentTrust)
-        .filter(ContentTrust.id == trust_id)
+        .filter(ContentTrust.id == trust.id)
         .populate_existing()
         .with_for_update()
         .one()
