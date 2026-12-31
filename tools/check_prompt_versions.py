@@ -12,7 +12,7 @@ their scripts (May 2026).
 This keeps a hash of the text of every versioned prompt in
 zeeguu/core/llm_services/prompts/prompt_versions.lock.json:
 
-    python -m tools.check_prompt_versions            # check (CI runs this)
+    python -m tools.check_prompt_versions            # check (a unit test does the same)
     python -m tools.check_prompt_versions --update   # record new versions
 
 --update only adds versions it has not seen and drops removed ones. It refuses
@@ -30,7 +30,7 @@ code from unversioned pieces is not covered. Unversioned prompts (the article
 simplification ones, the older unversioned lesson files) are not covered
 either; they have no name to bump.
 
-Standard library only, so CI can run it without installing the app.
+The check runs in the unit tests: zeeguu/core/test/test_prompt_versions.py.
 """
 
 import argparse
@@ -108,20 +108,29 @@ def current():
     return dict(list(lesson_prompt_files()) + list(prompt_modules()))
 
 
+def load_lock():
+    try:
+        with open(LOCK, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def compare(now, locked):
+    """(changed in place, not yet recorded), as sorted version keys."""
+    changed = sorted(k for k in now if k in locked and locked[k] != now[k])
+    new = sorted(k for k in now if k not in locked)
+    return changed, new
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--update", action="store_true", help="record new prompt versions")
     args = parser.parse_args()
 
     now = current()
-    try:
-        with open(LOCK, encoding="utf-8") as f:
-            locked = json.load(f)
-    except FileNotFoundError:
-        locked = {}
-
-    changed = sorted(k for k in now if k in locked and locked[k] != now[k])
-    new = sorted(k for k in now if k not in locked)
+    locked = load_lock()
+    changed, new = compare(now, locked)
 
     for k in changed:
         print(f"CHANGED IN PLACE: {k}\n  its text changed but its version did not. "
