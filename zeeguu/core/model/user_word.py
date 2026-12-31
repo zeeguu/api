@@ -564,6 +564,11 @@ class UserWord(db.Model):
 
         db_session.commit()
 
+        if not is_retry and exercise_outcome != ExerciseOutcome.OTHER_FEEDBACK:
+            from zeeguu.core.exercises.example_trust import record_example_practiced
+
+            record_example_practiced(db_session, user, shown_bookmark_id)
+
         # Cycle to the next usable example sentence after each completed
         # exercise when varying exercise contexts is active. Runs after the
         # answer is committed so a rotation problem can never lose the outcome.

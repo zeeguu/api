@@ -17,6 +17,7 @@ from zeeguu.core.llm_services import translation_validator
 from zeeguu.core.llm_services.translation_validator import ValidationResult
 from zeeguu.core.llm_services.validation_service import UserWordValidationService
 from zeeguu.core.model import Bookmark, Meaning
+from zeeguu.core.model.content_trust import ContentTrust
 from zeeguu.core.model.context_identifier import ContextIdentifier
 from zeeguu.core.model.context_type import ContextType
 from zeeguu.core.model.example_sentence import ExampleSentence
@@ -128,6 +129,7 @@ class GeneratedSentenceKeepsCardTest(ModelTestMixIn, TestCase):
         self.assertIs(result, self.user_word)
         self.assertEqual(self.user_word.preferred_bookmark_id, self.example_bookmark.id)
         self.assertIsNone(session.get(ExampleSentenceMisfit, self.example.id))
+        self.assertEqual(session.get(ContentTrust, self.example.content_trust_id).state, "auto_verified")
 
 
 class BrokenOwnSentenceTest(ModelTestMixIn, TestCase):

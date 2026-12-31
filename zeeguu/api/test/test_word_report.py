@@ -101,3 +101,23 @@ def test_bad_translation_reports_the_word_and_skips_it(client):
     assert report.kind == WordReport.WRONG_TRANSLATION
     assert report.origin == WordReport.WORD_LIST
     assert bookmark.user_word.study_choice == StudyChoice.SKIP
+
+
+def test_a_bad_example_report_counts_against_the_example(client):
+    from zeeguu.core.model import ExampleSentence, ExampleSentenceContext, db
+    from zeeguu.core.model.content_trust import ContentTrust
+
+    bookmark = Bookmark.find(_bookmark_id(client))
+    meaning = bookmark.user_word.meaning
+    example = ExampleSentence(bookmark.get_context(), meaning.origin.language, meaning)
+    db.session.add_all([example, ExampleSentenceContext(bookmark, example)])
+    db.session.commit()
+    example_id = example.id
+
+    client.post(
+        "/report_exercise_issue",
+        json=dict(bookmark_id=bookmark.id, exercise_source="Recognize", reason="context_wrong"),
+    )
+
+    trust = db.session.get(ContentTrust, ExampleSentence.find_by_id(example_id).content_trust_id)
+    assert (trust.report_count, trust.log_odds) == (1, -1.5)

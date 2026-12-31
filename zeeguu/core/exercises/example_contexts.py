@@ -15,9 +15,14 @@ offer it as a past context. A context the learner picked with the arrows is
 never switched (has_default_context).
 """
 
+import random
+
+from sqlalchemy import case, func, or_
+
 from zeeguu.core import cefr
 from zeeguu.core.model import Bookmark
 from zeeguu.core.model.context_identifier import ContextIdentifier
+from zeeguu.core.model.content_trust import ContentTrust
 from zeeguu.core.model.context_type import ContextType
 from zeeguu.core.model.example_sentence import ExampleSentence
 from zeeguu.core.model.example_sentence_misfit import ExampleSentenceMisfit
@@ -123,11 +128,16 @@ def is_fragment(bookmark):
 def only_usable_examples(query, cefr_level=None):
     """
     Narrows a query over ExampleSentence to the usable ones: without those
-    the validator would not pass their meaning in (ExampleSentenceMisfit),
-    and with `cefr_level`, only those at or below it. No ordering, so it also
+    the validator would not pass their meaning in (ExampleSentenceMisfit) or
+    that were rejected since (ContentTrust, e.g. reported by learners), and
+    with `cefr_level`, only those at or below it. No ordering, so it also
     fits a GROUP BY (the nightly prefetch counts examples per meaning).
     """
     query = query.filter(~ExampleSentence.id.in_(ExampleSentenceMisfit.ids()))
+    # Joined, and not only filtered: usable_examples_query orders by it
+    query = query.outerjoin(ContentTrust, ExampleSentence.content_trust_id == ContentTrust.id).filter(
+        or_(ContentTrust.id.is_(None), ContentTrust.state != ContentTrust.REJECTED)
+    )
     if cefr_level is None:
         return query
     # Anything but one of A0..C2 reads as EXAMPLE_FALLBACK_LEVEL, not as all
@@ -139,18 +149,45 @@ def only_usable_examples(query, cefr_level=None):
 def usable_examples_query(meaning_id, cefr_level=None):
     """
     The meaning's usable examples (only_usable_examples). With `cefr_level`,
-    closest to it first: an A2 learner gets A2, then A1. Newest first within
-    a level, because newer examples come from newer prompts and models (the
-    v4 example prompt, the 19 Oct cleanup), so they are the likeliest to be
-    right. A query, so callers can limit or count it.
+    closest to it first: an A2 learner gets A2, then A1. Within a level, the
+    most trusted first (ContentTrust): those that passed checks and that other
+    learners practiced without complaint. Then newest first, because newer
+    examples come from newer prompts and models (the v4 example prompt, the
+    19 Oct cleanup), so they are the likeliest to be right. A query, so
+    callers can limit or count it.
     """
     query = only_usable_examples(
         ExampleSentence.query.filter(ExampleSentence.meaning_id == meaning_id), cefr_level
     )
+    trust = func.coalesce(ContentTrust.log_odds, 0.0)
     if cefr_level is None:
-        return query.order_by(ExampleSentence.id.desc())
+        return query.order_by(trust.desc(), ExampleSentence.id.desc())
     # The level names sort as the levels do: "A0" < "A1" < ... < "C2"
-    return query.order_by(ExampleSentence.cefr_level.desc(), ExampleSentence.id.desc())
+    return query.order_by(ExampleSentence.cefr_level.desc(), trust.desc(), ExampleSentence.id.desc())
+
+
+# How often to show the examples fewest learners have practiced instead of the
+# most trusted ones. Without it, new examples would stay behind the first ones
+# to earn some trust, and never earn any themselves.
+EXPLORATION_RATE = 0.1
+
+
+def examples_to_show_query(meaning_id, cefr_level=None):
+    """
+    usable_examples_query, for picking what a learner sees next: now and then
+    (EXPLORATION_RATE) the least practiced come first within a level, those
+    with a report against them last.
+    """
+    query = usable_examples_query(meaning_id, cefr_level)
+    if random.random() >= EXPLORATION_RATE:
+        return query
+    least_practiced_first = (
+        case((ContentTrust.log_odds < 0, 1), else_=0),
+        func.coalesce(ContentTrust.clean_uses, 0),
+        ExampleSentence.id.desc(),
+    )
+    level = () if cefr_level is None else (ExampleSentence.cefr_level.desc(),)
+    return query.order_by(None).order_by(*level, *least_practiced_first)
 
 
 def usable_examples(meaning_id):
@@ -253,7 +290,7 @@ def next_unused_example_bookmark(session, user_word, skip_ids=(), max_level=None
     """The bookmark of the first usable example that anchors the word and is
     neither the word's preferred context nor one of `skip_ids`, or None.
     With `max_level`, only examples at or below that level, closest first."""
-    examples = usable_examples_query(user_word.meaning_id, max_level)
+    examples = examples_to_show_query(user_word.meaning_id, max_level)
     for example in examples.all():
         bookmark = bookmark_for_example(session, user_word.user, user_word, example)
         if not bookmark or bookmark.id == user_word.preferred_bookmark_id or bookmark.id in skip_ids:
@@ -357,7 +394,12 @@ def _usable_contexts(user_word, level):
         seen_texts.add(text_key)
         contexts.append(("bookmark", bm))
 
-    for example in usable_examples_query(user_word.meaning_id, level).all():
+    # Not by trust: practicing an example raises its trust, so the order would
+    # change under the rotation, which could then skip some examples for good.
+    examples = usable_examples_query(user_word.meaning_id, level).order_by(None).order_by(
+        ExampleSentence.cefr_level.desc(), ExampleSentence.id.desc()
+    )
+    for example in examples.all():
         text_key = _normalized_sentence(example.sentence)
         if not text_key or text_key in seen_texts:
             continue

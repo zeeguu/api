@@ -29,6 +29,7 @@ from typing import Optional
 from zeeguu.core import cefr
 from zeeguu.core.model.study_choice import UnfitReason
 from zeeguu.logging import log
+from zeeguu.core.llm_services.content_trust_service import ContentTrustService
 from zeeguu.core.llm_services.translation_validator import BROKEN_SENTENCE, WORD_NOT_FIT
 
 
@@ -52,6 +53,23 @@ def _engine_of(user_word):
         .first()
     )
     return first.translation_service_id if first else None
+
+
+def _generated_example_of(user_word, bookmark):
+    """The generated example the bookmark shows, or None if it shows the
+    learner's own sentence."""
+    from zeeguu.core.model.example_sentence import ExampleSentence
+    from zeeguu.core.model.example_sentence_context import ExampleSentenceContext
+
+    if bookmark.translation_source != "generated_example":
+        return None
+    link = ExampleSentenceContext.find_by_bookmark(bookmark)
+    if link:
+        return link.example_sentence
+    return ExampleSentence.query.filter(
+        ExampleSentence.meaning_id == user_word.meaning_id,
+        ExampleSentence.sentence == bookmark.get_context(),
+    ).first()
 
 
 # A meaning judged in this many sentences without passing in one is given up
@@ -212,6 +230,9 @@ class UserWordValidationService:
             return user_word
 
         if result.is_valid:
+            example = _generated_example_of(user_word, bookmark)
+            if example:
+                ContentTrustService.record_auto_verified(db_session, example)
             return cls._apply_valid_result(db_session, user_word, meaning, result, context)
         elif bookmark.translation_source == "generated_example" or result.gave_up == BROKEN_SENTENCE:
             return cls._try_another_sentence(db_session, user_word, bookmark, result, sentences_tried, recheck)
@@ -240,24 +261,13 @@ class UserWordValidationService:
         sentence the meaning is finally judged in.
         """
         from zeeguu.core.exercises.example_contexts import is_fragment, next_unused_example_bookmark
-        from zeeguu.core.model.example_sentence import ExampleSentence
-        from zeeguu.core.model.example_sentence_context import ExampleSentenceContext
         from zeeguu.core.model.example_sentence_misfit import ExampleSentenceMisfit
 
         log(f"[VALIDATION] Meaning of user_word {user_word.id} not judged in bookmark {bookmark.id} "
             f"({result.verdict}: {result.reason}); trying another sentence")
-        if bookmark.translation_source == "generated_example":
-            # .first(), not find_by_bookmark's .one(): a bookmark can carry
-            # more than one example link
-            example_context = ExampleSentenceContext.query.filter(
-                ExampleSentenceContext.bookmark_id == bookmark.id
-            ).first()
-            example = example_context.example_sentence if example_context else ExampleSentence.query.filter(
-                ExampleSentence.meaning_id == user_word.meaning_id,
-                ExampleSentence.sentence == bookmark.get_context(),
-            ).first()
-            if example:
-                ExampleSentenceMisfit.mark(db_session, example, f"{result.verdict}: {result.reason or ''}".strip())
+        example = _generated_example_of(user_word, bookmark)
+        if example:
+            ExampleSentenceMisfit.mark(db_session, example, f"{result.verdict}: {result.reason or ''}".strip())
 
         tried = sentences_tried + (bookmark.id,)
         next_sentence = None

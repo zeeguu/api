@@ -42,6 +42,8 @@ from .article_summary_context import ArticleSummaryContext
 from .level_adapted_article_text import LevelAdaptedArticleText
 from .level_adapted_article_summary_context import LevelAdaptedArticleSummaryContext
 from .level_adapted_article_title_context import LevelAdaptedArticleTitleContext
+from .content_trust import ContentTrust, ContentTrustUserSignal
+from .user_content_broken_report import UserContentBrokenReport
 from .example_sentence import ExampleSentence
 from .example_sentence_context import ExampleSentenceContext
 from .example_sentence_misfit import ExampleSentenceMisfit
