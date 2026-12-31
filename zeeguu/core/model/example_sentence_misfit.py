@@ -33,9 +33,6 @@ class ExampleSentenceMisfit(db.Model):
             return
         from zeeguu.core.llm_services.content_trust_service import ContentTrustService
 
-        # Before the insert: that takes a shared lock on the example (its
-        # foreign key), and two requests that both held one would deadlock
-        # when record_rejected locks the example to write to it.
         ContentTrustService.record_rejected(session, example_sentence, reason)
         # Examples are shared across learners: another validation may mark the
         # same one between our get and our insert. A savepoint keeps that

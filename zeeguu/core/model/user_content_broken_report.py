@@ -12,7 +12,7 @@ class UserContentBrokenReport(db.Model):
     ContentTrustService.record_report, which also applies it to the trust.
 
     The general form of UserArticleBrokenReport, which article reports still
-    use: articles have no trust row yet.
+    use.
     """
 
     __tablename__ = "user_content_broken_report"

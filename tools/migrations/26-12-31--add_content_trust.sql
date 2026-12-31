@@ -1,8 +1,11 @@
 -- How far a generated artifact has proven itself (ContentTrust): checks
 -- passed, learners who used it without complaint, confirmations, reports.
--- One row per artifact, created at its first signal; no backfill.
+-- One row per artifact, created at its first signal; no backfill, and no change
+-- to the content tables: content_type is the artifact's table, content_id its id.
 CREATE TABLE content_trust (
     id INT(11) NOT NULL AUTO_INCREMENT,
+    content_type VARCHAR(64) NOT NULL,
+    content_id INT(11) NOT NULL,
     state ENUM('unverified', 'auto_verified', 'accepted', 'confirmed', 'rejected')
         NOT NULL DEFAULT 'unverified',
     log_odds FLOAT NOT NULL DEFAULT 0
@@ -11,7 +14,8 @@ CREATE TABLE content_trust (
     report_count INT NOT NULL DEFAULT 0 COMMENT 'distinct users',
     rejected_reason TEXT,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id)
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_content_trust_content (content_type, content_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 -- Each user counts once per kind of signal.
@@ -30,7 +34,7 @@ CREATE TABLE content_trust_user_signal (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 -- Reports of any artifact, by its trust row. user_article_broken_report stays
--- as it is; article reports move here once articles have trust rows.
+-- as it is; article reports move here later.
 CREATE TABLE user_content_broken_report (
     id INT(11) NOT NULL AUTO_INCREMENT,
     user_id INT(11) NOT NULL,
@@ -44,10 +48,3 @@ CREATE TABLE user_content_broken_report (
     CONSTRAINT fk_user_content_broken_report_trust FOREIGN KEY (content_trust_id)
         REFERENCES content_trust (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-
--- Unique: a trust row belongs to one artifact.
-ALTER TABLE example_sentence
-    ADD COLUMN content_trust_id INT(11) DEFAULT NULL,
-    ADD UNIQUE KEY uq_example_sentence_content_trust (content_trust_id),
-    ADD CONSTRAINT fk_example_sentence_content_trust FOREIGN KEY (content_trust_id)
-        REFERENCES content_trust (id) ON DELETE SET NULL;

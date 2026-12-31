@@ -135,7 +135,7 @@ def only_usable_examples(query, cefr_level=None):
     """
     query = query.filter(~ExampleSentence.id.in_(ExampleSentenceMisfit.ids()))
     # Joined, and not only filtered: usable_examples_query orders by it
-    query = query.outerjoin(ContentTrust, ExampleSentence.content_trust_id == ContentTrust.id).filter(
+    query = query.outerjoin(ContentTrust, ContentTrust.is_about(ExampleSentence)).filter(
         or_(ContentTrust.id.is_(None), ContentTrust.state != ContentTrust.REJECTED)
     )
     if cefr_level is None:

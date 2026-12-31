@@ -47,7 +47,7 @@ class _WithExamples(ModelTestMixIn, TestCase):
 
     def _trust(self, example=None):
         session.commit()
-        return session.get(ContentTrust, (example or self.example).content_trust_id)
+        return ContentTrust.find(session, example or self.example)
 
     def _assert(self, state, log_odds, clean_uses=0, reports=0):
         trust = self._trust()
@@ -127,6 +127,23 @@ class ContentTrustServiceTest(_WithExamples):
         self._assert("unverified", -1.5, reports=1)
         Trust.record_clean_use(session, self.example, self.user)
         self._assert("unverified", -1.5, reports=1)
+
+    def test_each_artifact_has_its_own_trust_also_with_the_same_id(self):
+        other = self._example("two")
+        self.user_word.id = self.example.id  # another table
+        Trust.record_clean_use(session, self.example, self.user)
+        Trust.record_auto_verified(session, self.user_word)
+        self._assert("unverified", 0.25, clean_uses=1)
+        self.assertEqual(self._trust(self.user_word).state, "auto_verified")
+        self.assertIsNone(self._trust(other))
+
+    def test_deleting_the_artifact_deletes_its_trust(self):
+        kept = self._example("two")
+        for each in (self.example, kept):
+            Trust.record_auto_verified(session, each)
+        session.delete(self.example)
+        session.commit()
+        self.assertEqual([t.content_id for t in ContentTrust.query.all()], [kept.id])
 
     def test_nothing_but_a_confirmation_lifts_a_rejection(self):
         Trust.record_rejected(session, self.example, "wrong language")
@@ -226,7 +243,7 @@ class ExampleSignalsFromExercisesTest(_WithExamples):
     def test_an_exercise_that_does_not_show_the_example_is_not(self):
         self._answer(source="Verbal Flashcards")
         self._answer(is_retry=True)
-        self.assertIsNone(self.example.content_trust_id)
+        self.assertIsNone(self._trust())
 
     def test_a_reported_example_is_not_a_clean_use(self):
         self._report(WordReport.BAD_EXAMPLE)
@@ -236,7 +253,7 @@ class ExampleSignalsFromExercisesTest(_WithExamples):
     def test_a_report_about_something_else_only_withholds_the_clean_use(self):
         self._report("audio_broken")
         self._answer()
-        self.assertIsNone(self.example.content_trust_id)
+        self.assertIsNone(self._trust())
 
     def test_a_failure_does_not_lose_the_answer(self):
         with patch.object(Trust, "record_clean_use", side_effect=RuntimeError):
