@@ -63,7 +63,7 @@ class ContentTrustService:
         # Most uses are repeats: seen without locking the shared row
         trust = ContentTrust.find(session, artifact)
         if trust and (
-            _signals(session, trust.id, user, ContentTrustUserSignal.CLEAN_USE).first()
+            _user_signal_query(session, trust.id, user, ContentTrustUserSignal.CLEAN_USE).first()
             or UserContentBrokenReport.find(session, user, trust.id)
         ):
             return
@@ -157,9 +157,9 @@ def _locked_trust(session, artifact):
     )
 
 
-def _signals(session, trust_id, user, signal_type):
+def _user_signal_query(session, content_trust_id, user, signal_type):
     return session.query(ContentTrustUserSignal).filter_by(
-        content_trust_id=trust_id, user_id=user.id, signal_type=signal_type
+        content_trust_id=content_trust_id, user_id=user.id, signal_type=signal_type
     )
 
 
@@ -184,7 +184,7 @@ def _add_unless_there(session, row):
 
 def _retract_clean_use(session, trust, user):
     """A user who reports the artifact after using it was not a clean use."""
-    if _signals(session, trust.id, user, ContentTrustUserSignal.CLEAN_USE).delete():
+    if _user_signal_query(session, trust.id, user, ContentTrustUserSignal.CLEAN_USE).delete():
         trust.clean_uses -= 1
         _add(trust, -_clean_use_weight(user))
 

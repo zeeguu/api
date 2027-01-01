@@ -77,8 +77,8 @@ class ContentTrustServiceTest(_WithExamples):
         Trust.record_clean_use(session, self.example, self.user)
         session.commit()
         self.example.sentence = "changed"
-        with patch("zeeguu.core.llm_services.content_trust_service._signals") as signals:
-            signals.return_value.first.return_value = None
+        with patch("zeeguu.core.llm_services.content_trust_service._user_signal_query") as signal_query:
+            signal_query.return_value.first.return_value = None
             Trust.record_clean_use(session, self.example, self.user)
         self._assert("unverified", 0.25, clean_uses=1)
         self.assertEqual(self.example.sentence, "changed")
