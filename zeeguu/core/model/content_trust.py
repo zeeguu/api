@@ -62,7 +62,7 @@ class ContentTrust(db.Model):
         return f"<ContentTrust {self.content_type} {self.content_id}: {self.state} {self.log_odds:+.2f}>"
 
     @property
-    def probability(self):
+    def good_quality_probability(self):
         return 1 / (1 + math.exp(-self.log_odds))
 
     @classmethod
