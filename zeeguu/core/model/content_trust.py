@@ -36,7 +36,7 @@ class ContentTrust(db.Model):
     STATES = (UNVERIFIED, AUTO_VERIFIED, ACCEPTED, CONFIRMED, REJECTED)
 
     # Artifact table name -> nullable UNIQUE FK column on ContentTrust.
-    _ARTIFACT_COLUMNS = {
+    _FK_BY_TABLE = {
         "example_sentence": "example_sentence_id",
         "article": "article_id",
     }
@@ -74,7 +74,7 @@ class ContentTrust(db.Model):
         target = next(
             (
                 f"{table} {getattr(self, col)}"
-                for table, col in self._ARTIFACT_COLUMNS.items()
+                for table, col in self._FK_BY_TABLE.items()
                 if getattr(self, col) is not None
             ),
             "?",
@@ -88,7 +88,7 @@ class ContentTrust(db.Model):
     @classmethod
     def _column_name_for(cls, model_or_artifact):
         table = model_or_artifact.__tablename__
-        column = cls._ARTIFACT_COLUMNS.get(table)
+        column = cls._FK_BY_TABLE.get(table)
         if column is None:
             raise ValueError(f"ContentTrust does not support {table!r}")
         return column
