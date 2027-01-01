@@ -18,14 +18,13 @@ probability that the artifact is good is 1 / (1 + e^-log_odds).
 Only a confirmation lifts a rejection. A regenerated artifact is a new row
 with no trust yet.
 
-Nothing here commits; the row stays locked until the caller does, so commit
-soon, and never hold it across an LLM call.
+Nothing here commits; the caller owns the transaction.
 """
 
 import sqlalchemy
 
 from zeeguu.core.model.content_trust import ContentTrust, ContentTrustUserSignal
-from zeeguu.core.model.race_safe import find_or_create_for_update
+from zeeguu.core.model.race_safe import find_or_create
 from zeeguu.core.model.user_content_broken_report import UserContentBrokenReport
 
 MIN_LOG_ODDS, MAX_LOG_ODDS = -10.0, 10.0
@@ -48,7 +47,7 @@ class ContentTrustService:
     @classmethod
     def record_auto_verified(cls, session, artifact):
         """An automated check (the validator, a language check) passed."""
-        trust = _locked_trust(session, artifact)
+        trust = _trust_row(session, artifact)
         if trust.state == ContentTrust.REJECTED:
             return trust
         _add(trust, AUTO_VERIFIED_WEIGHT)
@@ -60,15 +59,15 @@ class ContentTrustService:
     def record_clean_use(cls, session, artifact, user):
         """The user consumed the artifact without reporting it. Counts once
         per user, and not at all for one who reported it."""
-        # Most uses are repeats: seen without locking the shared row
         trust = ContentTrust.find(session, artifact)
         if trust and (
-            _user_signal_query(session, trust.id, user, ContentTrustUserSignal.CLEAN_USE).first()
+            trust.state == ContentTrust.REJECTED
+            or _user_signal_query(session, trust.id, user, ContentTrustUserSignal.CLEAN_USE).first()
             or UserContentBrokenReport.find(session, user, trust.id)
         ):
             return
 
-        trust = _locked_trust(session, artifact)
+        trust = trust or _trust_row(session, artifact)
         if trust.state == ContentTrust.REJECTED:
             return
         if not _add_signal(session, trust, user, ContentTrustUserSignal.CLEAN_USE):
@@ -82,7 +81,7 @@ class ContentTrustService:
     @classmethod
     def record_confirmed(cls, session, artifact, user):
         """A teacher or admin vouched for the artifact."""
-        trust = _locked_trust(session, artifact)
+        trust = _trust_row(session, artifact)
         if trust.state == ContentTrust.REJECTED:
             # The confirmation overrules what led to the rejection. Added to
             # its log-odds, it would leave a confirmed artifact ranked below
@@ -99,7 +98,7 @@ class ContentTrustService:
     @classmethod
     def record_report(cls, session, artifact, user, reason=None):
         """The user reported a problem with the artifact. Counts once per user."""
-        trust = _locked_trust(session, artifact)
+        trust = _trust_row(session, artifact)
         report = UserContentBrokenReport(
             user_id=user.id, content_trust_id=trust.id, reason=reason
         )
@@ -120,7 +119,7 @@ class ContentTrustService:
     @classmethod
     def record_rejected(cls, session, artifact, reason):
         """A hard automated failure: wrong language, a misfit example."""
-        trust = _locked_trust(session, artifact)
+        trust = _trust_row(session, artifact)
         trust.log_odds = AUTO_REJECTED_LOG_ODDS
         trust.state = ContentTrust.REJECTED
         trust.rejected_reason = reason
@@ -134,10 +133,10 @@ def _clean_use_weight(user):
     return TEACHER_CLEAN_USE_WEIGHT if user.isTeacher() else CLEAN_USE_WEIGHT
 
 
-def _locked_trust(session, artifact):
-    """The artifact's trust row, created if it has none, locked until commit."""
+def _trust_row(session, artifact):
+    """The artifact's trust row, created if it has none."""
     session.flush()  # a new artifact needs its id before building lookup_key
-    return find_or_create_for_update(
+    return find_or_create(
         session, ContentTrust, ContentTrust.lookup_key(artifact), lambda: ContentTrust(artifact)
     )
 
