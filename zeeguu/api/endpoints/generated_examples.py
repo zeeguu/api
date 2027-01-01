@@ -13,6 +13,7 @@ from zeeguu.core.exercises.example_contexts import (
     anchorable_examples,
     bookmark_for_example,
     learner_example_level,
+    examples_to_show_query,
     usable_examples_query,
 )
 from zeeguu.core.llm_services import get_llm_service
@@ -224,7 +225,7 @@ def alternative_sentences(user_word_id):
     # Pre-generated examples first, never above the level. With none at or
     # below it, new ones are written at it below (the nightly job prefetches).
     db_examples = (
-        usable_examples_query(user_word.meaning_id, cefr_level)
+        examples_to_show_query(user_word.meaning_id, cefr_level)
         .limit(MAX_EXAMPLES_ALTERNATIVE)
         .all()
     )

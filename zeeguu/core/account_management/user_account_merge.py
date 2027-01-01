@@ -49,6 +49,8 @@ POLICIES = {
     ("article_upload", "user_id"): MOVE,
     ("audio_lesson_feedback", "user_id"): MOVE,
     ("audio_lesson_generation_progress", "user_id"): MOVE,
+    # What both accounts said about one artifact stays counted once.
+    ("content_trust_user_signal", "user_id"): MOVE,
     ("daily_audio_lesson", "user_id"): MOVE,
     ("daily_audio_subscription", "user_id"): MOVE,
     ("daily_lesson_generation_log", "user_id"): MOVE,
@@ -77,6 +79,7 @@ POLICIES = {
     ("user_badge", "user_id"): MOVE,
     ("user_badge_progress", "user_id"): MOVE,
     ("user_browsing_session", "user_id"): MOVE,
+    ("user_content_broken_report", "user_id"): MOVE,
     ("user_exercise_session", "user_id"): MOVE,
     ("user_feedback", "user_id"): MOVE,
     # Languages the target lacks move; for a shared language the target's

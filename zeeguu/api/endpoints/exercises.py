@@ -4,6 +4,7 @@ import flask
 from sqlalchemy.exc import NoResultFound
 
 from zeeguu.core.exercises.example_contexts import replace_contexts_not_good_for_exercise
+from zeeguu.core.exercises.example_trust import record_example_reported
 from zeeguu.core.exercises.similar_words import similar_words
 from zeeguu.core.model.bookmark import Bookmark
 from zeeguu.core.model.user import User
@@ -531,6 +532,7 @@ def report_exercise_issue():
             comment=comment,
         )
         log(f"User {user.id} reported exercise issue for bookmark {bookmark.id}: {reason}")
+        record_example_reported(db_session, report)
 
         return json_result({
             "success": True,
