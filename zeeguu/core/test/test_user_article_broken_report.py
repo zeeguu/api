@@ -29,15 +29,15 @@ class ArticleBrokenReportTest(ModelTestMixIn, TestCase):
         db.session.commit()
 
     def test_single_regular_user_report_does_not_mark_as_broken(self):
-        report, marked = UserContentBrokenReport.report_article(
+        trust, marked = UserContentBrokenReport.report_article(
             db.session, self.user1, self.article, "Article has paywall"
         )
 
-        self.assertIsNotNone(report)
+        self.assertEqual(trust.report_count, 1)
         self.assertEqual(UserContentBrokenReport.count_for_artifact(db.session, self.article), 1)
         self.assertFalse(marked)
         self.assertEqual(self.article.broken, 0)
-        self.assertEqual(ContentTrust.find(db.session, self.article).state, ContentTrust.UNVERIFIED)
+        self.assertEqual(trust.state, ContentTrust.UNVERIFIED)
 
     def test_two_regular_users_mark_as_broken(self):
         _, marked1 = UserContentBrokenReport.report_article(
@@ -77,15 +77,16 @@ class ArticleBrokenReportTest(ModelTestMixIn, TestCase):
         self.assertIsNotNone(broken_mark)
 
     def test_duplicate_report_prevention(self):
-        report1, _ = UserContentBrokenReport.report_article(
+        trust1, _ = UserContentBrokenReport.report_article(
             db.session, self.user1, self.article, "First report"
         )
-        report2, marked2 = UserContentBrokenReport.report_article(
+        trust2, marked2 = UserContentBrokenReport.report_article(
             db.session, self.user1, self.article, "Duplicate report"
         )
 
-        self.assertEqual(UserContentBrokenReport.count_for_artifact(db.session, self.article), 1)
-        self.assertEqual(report1.id, report2.id)
+        self.assertEqual(trust1.id, trust2.id)
+        self.assertEqual(trust2.report_count, 1)
+        self.assertEqual(len(UserContentBrokenReport.all_for_artifact(db.session, self.article)), 1)
         self.assertFalse(marked2)
 
     def test_retrieve_all_reports_for_article(self):

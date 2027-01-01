@@ -969,16 +969,13 @@ def report_broken_article():
 
     try:
         # Create report (automatically marks as broken if threshold reached)
-        report, was_marked = UserContentBrokenReport.report_article(
+        trust, was_marked = UserContentBrokenReport.report_article(
             db_session, user, article, reason
         )
 
-        # Get total report count
-        total_reports = UserContentBrokenReport.count_for_artifact(db_session, article)
-
         return json_result({
             "status": "success",
-            "total_reports": total_reports,
+            "total_reports": trust.report_count,
             "marked_as_broken": was_marked,
             "threshold": REJECT_AT_REPORTS,
             "is_teacher": user.isTeacher()

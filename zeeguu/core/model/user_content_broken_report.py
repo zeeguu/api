@@ -62,18 +62,19 @@ class UserContentBrokenReport(db.Model):
 
     @classmethod
     def report_article(cls, session, user, article, reason=None):
-        """Record a user's broken-article report via ContentTrustService and mark
-        `article.broken` once its trust is rejected. Returns `(report, was_marked)`."""
+        """Record a broken-article report in ContentTrust and mark
+        `article.broken` once its trust is rejected. Returns `(trust, was_marked)`."""
         from zeeguu.core.llm_services.content_trust_service import ContentTrustService
         from zeeguu.core.model.article_broken_code_map import (
             ArticleBrokenMap,
             LowQualityTypes,
         )
 
-        ContentTrustService.record_report(session, article, user, reason)
-        trust = ContentTrust.find(session, article)
-        report = cls.find(session, user, trust.id)
+        # Inserts the UserContentBrokenReport row (idempotently) and updates
+        # report_count, log_odds, and state on the article's ContentTrust row.
+        trust = ContentTrustService.record_report(session, article, user, reason)
 
+        # Keep legacy article.broken in sync until article feeds filter on ContentTrust.
         was_marked = False
         if trust.state == ContentTrust.REJECTED:
             existing_mark = ArticleBrokenMap.query.filter(
@@ -85,4 +86,4 @@ class UserContentBrokenReport(db.Model):
                 was_marked = True
 
         session.commit()
-        return report, was_marked
+        return trust, was_marked
