@@ -2,7 +2,6 @@ from zeeguu.core.model.db import db
 from zeeguu.core.model.language import Language
 from zeeguu.core.model.user import User
 from zeeguu.core.model.ai_generator import AIGenerator
-from zeeguu.core.model.content_trust import delete_trust_with
 from zeeguu.core.model.meaning import Meaning
 import sqlalchemy
 
@@ -162,6 +161,3 @@ class ExampleSentence(db.Model):
             "source_type": self.source_type,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
-
-
-delete_trust_with(ExampleSentence)

@@ -128,22 +128,33 @@ class ContentTrustServiceTest(_WithExamples):
         Trust.record_clean_use(session, self.example, self.user)
         self._assert("unverified", -1.5, reports=1)
 
-    def test_each_artifact_has_its_own_trust_also_with_the_same_id(self):
+    def test_each_artifact_has_its_own_trust_and_unregistered_models_are_rejected(self):
         other = self._example("two")
-        self.user_word.id = self.example.id  # another table
         Trust.record_clean_use(session, self.example, self.user)
-        Trust.record_auto_verified(session, self.user_word)
         self._assert("unverified", 0.25, clean_uses=1)
-        self.assertEqual(self._trust(self.user_word).state, "auto_verified")
         self.assertIsNone(self._trust(other))
+        with self.assertRaises(ValueError):
+            Trust.record_auto_verified(session, self.user_word)
 
-    def test_deleting_the_artifact_deletes_its_trust(self):
+    def test_deleting_the_artifact_cascades_to_its_trust_signals_and_reports(self):
+        from sqlalchemy import text
+
         kept = self._example("two")
-        for each in (self.example, kept):
-            Trust.record_auto_verified(session, each)
-        session.delete(self.example)
+        Trust.record_clean_use(session, self.example, self.user)
+        Trust.record_report(session, self.example, UserRule().user, "odd")
+        Trust.record_auto_verified(session, kept)
         session.commit()
-        self.assertEqual([t.content_id for t in ContentTrust.query.all()], [kept.id])
+
+        session.execute(text("PRAGMA foreign_keys = ON"))
+        try:
+            session.execute(text("DELETE FROM example_sentence WHERE id = :id"), {"id": self.example.id})
+            session.commit()
+        finally:
+            session.execute(text("PRAGMA foreign_keys = OFF"))
+
+        self.assertEqual([t.example_sentence_id for t in ContentTrust.query.all()], [kept.id])
+        self.assertEqual(ContentTrustUserSignal.query.count(), 0)
+        self.assertEqual(UserContentBrokenReport.query.count(), 0)
 
     def test_nothing_but_a_confirmation_lifts_a_rejection(self):
         Trust.record_rejected(session, self.example, "wrong language")
