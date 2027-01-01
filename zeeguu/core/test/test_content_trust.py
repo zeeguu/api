@@ -13,7 +13,7 @@ from zeeguu.core.exercises.example_contexts import (
 )
 from zeeguu.core.exercises.example_trust import record_example_practiced, record_example_reported
 from zeeguu.core.llm_services.content_trust_service import ContentTrustService as Trust
-from zeeguu.core.model import ExampleSentenceMisfit, Teacher, WordReport
+from zeeguu.core.model import Teacher, WordReport
 from zeeguu.core.model.content_trust import ContentTrust, ContentTrustUserSignal
 from zeeguu.core.model.example_sentence import ExampleSentence
 from zeeguu.core.model.example_sentence_context import ExampleSentenceContext
@@ -223,11 +223,10 @@ class ExamplesByTrustTest(_WithExamples):
         session.commit()
         self.assertEqual(rotation(), ["three", "two", "one"])
 
-    def test_a_misfit_is_rejected(self):
-        ExampleSentenceMisfit.mark(session, self.example, "FIX: other unit")
+    def test_an_auto_rejected_example_is_excluded(self):
+        Trust.record_rejected(session, self.example, "FIX: other unit")
         self._assert("rejected", -5.0)
         self.assertEqual(self._trust().rejected_reason, "FIX: other unit")
-        self.assertIsNotNone(session.get(ExampleSentenceMisfit, self.example.id))
         self.assertEqual(usable_examples(self.user_word.meaning_id), [])
 
 

@@ -21,7 +21,6 @@ from zeeguu.core.model.content_trust import ContentTrust
 from zeeguu.core.model.context_identifier import ContextIdentifier
 from zeeguu.core.model.context_type import ContextType
 from zeeguu.core.model.example_sentence import ExampleSentence
-from zeeguu.core.model.example_sentence_misfit import ExampleSentenceMisfit
 from zeeguu.core.test.model_test_mixin import ModelTestMixIn
 from zeeguu.core.test.rules.bookmark_rule import BookmarkRule
 from zeeguu.core.test.rules.user_rule import UserRule
@@ -93,7 +92,7 @@ class GeneratedSentenceKeepsCardTest(ModelTestMixIn, TestCase):
         self.assertEqual(self.user_word.meaning_id, self.meaning.id)  # the card is what it was
         self.assertEqual(self.user_word.preferred_bookmark_id, self.own.id)  # judged in the learner's sentence
         self.assertEqual(self.meaning.validated, Meaning.VALID)
-        self.assertIsNotNone(session.get(ExampleSentenceMisfit, self.example.id))
+        self.assertEqual(ContentTrust.find(session, self.example).state, ContentTrust.REJECTED)
         self.assertNotIn(self.example, usable_examples(self.meaning.id))
 
     def test_after_a_bad_example_a_reader_fragment_of_the_learners_own_is_skipped(self):
@@ -128,8 +127,7 @@ class GeneratedSentenceKeepsCardTest(ModelTestMixIn, TestCase):
 
         self.assertIs(result, self.user_word)
         self.assertEqual(self.user_word.preferred_bookmark_id, self.example_bookmark.id)
-        self.assertIsNone(session.get(ExampleSentenceMisfit, self.example.id))
-        self.assertEqual(ContentTrust.find(session, self.example).state, "auto_verified")
+        self.assertEqual(ContentTrust.find(session, self.example).state, ContentTrust.AUTO_VERIFIED)
 
 
 class BrokenOwnSentenceTest(ModelTestMixIn, TestCase):
