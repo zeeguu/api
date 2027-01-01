@@ -52,3 +52,11 @@ CREATE TABLE user_content_broken_report (
     CONSTRAINT fk_user_content_broken_report_trust FOREIGN KEY (content_trust_id)
         REFERENCES content_trust (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Backfill existing misfit rejections so ExampleSentenceMisfit can be retired.
+-- Safe to run before deploy; drop example_sentence_misfit after deploy once
+-- no running process queries it anymore.
+INSERT IGNORE INTO content_trust
+    (example_sentence_id, state, log_odds, rejected_reason, updated_at)
+SELECT example_sentence_id, 'rejected', -5.0, reason, created_at
+FROM example_sentence_misfit;

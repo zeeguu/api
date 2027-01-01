@@ -261,13 +261,14 @@ class UserWordValidationService:
         sentence the meaning is finally judged in.
         """
         from zeeguu.core.exercises.example_contexts import is_fragment, next_unused_example_bookmark
-        from zeeguu.core.model.example_sentence_misfit import ExampleSentenceMisfit
 
         log(f"[VALIDATION] Meaning of user_word {user_word.id} not judged in bookmark {bookmark.id} "
             f"({result.verdict}: {result.reason}); trying another sentence")
         example = _generated_example_of(user_word, bookmark)
         if example:
-            ExampleSentenceMisfit.mark(db_session, example, f"{result.verdict}: {result.reason or ''}".strip())
+            ContentTrustService.record_rejected(
+                db_session, example, f"{result.verdict}: {result.reason or ''}".strip()
+            )
 
         tried = sentences_tried + (bookmark.id,)
         next_sentence = None

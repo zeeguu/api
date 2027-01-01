@@ -25,7 +25,6 @@ from zeeguu.core.model.context_identifier import ContextIdentifier
 from zeeguu.core.model.content_trust import ContentTrust
 from zeeguu.core.model.context_type import ContextType
 from zeeguu.core.model.example_sentence import ExampleSentence
-from zeeguu.core.model.example_sentence_misfit import ExampleSentenceMisfit
 from zeeguu.core.model.exercise import Exercise
 from zeeguu.core.tokenization.word_position_finder import find_first_occurrence, find_word_positions_in_text
 from zeeguu.logging import log
@@ -128,12 +127,10 @@ def is_fragment(bookmark):
 def only_usable_examples(query, cefr_level=None):
     """
     Narrows a query over ExampleSentence to the usable ones: without those
-    the validator would not pass their meaning in (ExampleSentenceMisfit) or
-    that were rejected since (ContentTrust, e.g. reported by learners), and
+    rejected in ContentTrust (validator misfits or learner reports), and
     with `cefr_level`, only those at or below it. No ordering, so it also
     fits a GROUP BY (the nightly prefetch counts examples per meaning).
     """
-    query = query.filter(~ExampleSentence.id.in_(ExampleSentenceMisfit.ids()))
     # Joined, and not only filtered: usable_examples_query orders by it
     query = query.outerjoin(ContentTrust, ContentTrust.is_about(ExampleSentence)).filter(
         or_(ContentTrust.id.is_(None), ContentTrust.state != ContentTrust.REJECTED)
