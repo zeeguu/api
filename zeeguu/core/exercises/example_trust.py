@@ -24,7 +24,7 @@ def record_example_practiced(session, user, bookmark_id):
         if not reported:
             ContentTrustService.record_clean_use(session, example, user)
 
-    _with_example_of(session, bookmark_id, record)
+    _update_trust_for_bookmark(session, bookmark_id, record)
 
 
 def record_example_reported(session, report):
@@ -32,14 +32,16 @@ def record_example_reported(session, report):
     if report.kind not in REPORTS_ABOUT_THE_SENTENCE:
         return
     reason = f"{report.kind}: {report.comment or ''}".rstrip(": ")
-    _with_example_of(
+    _update_trust_for_bookmark(
         session,
         report.bookmark_id,
         lambda example: ContentTrustService.record_report(session, example, report.user, reason),
     )
 
 
-def _with_example_of(session, bookmark_id, record):
+def _update_trust_for_bookmark(session, bookmark_id, record):
+    """If `bookmark_id` is backed by a generated example, run `record(example)`
+    and commit; roll back and log on any error so the caller is never failed."""
     if bookmark_id is None:
         return
     try:
