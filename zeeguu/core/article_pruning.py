@@ -79,7 +79,6 @@ PROTECTING_TABLES = [
     "cohort_article_map",
     "user_activity_data",
     "article_topic_user_feedback",
-    "user_article_broken_report",
     "article_summary_context",
     "article_title_context",
     "article_difficulty_feedback",
@@ -107,6 +106,7 @@ PROTECTING_VIA_OWNED_ROWS = [
     ("level_adapted_article_summary_context", "level_adapted_article_text_id", "level_adapted_article_text"),
     ("level_adapted_article_title_context", "level_adapted_article_text_id", "level_adapted_article_text"),
     ("article_fragment_context", "article_fragment_id", "article_fragment"),
+    ("user_content_broken_report", "content_trust_id", "content_trust"),
 ]
 
 BATCH_SIZE = 1000
@@ -125,7 +125,8 @@ def articles_with_contexts_in_owned_rows(db_session):
             _ids(
                 db_session,
                 f"SELECT DISTINCT o.article_id FROM {context_table} c "
-                f"JOIN {owned_table} o ON o.id = c.{column}",
+                f"JOIN {owned_table} o ON o.id = c.{column} "
+                f"WHERE o.article_id IS NOT NULL",
             )
         )
     return ids

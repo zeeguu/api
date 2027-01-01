@@ -34,6 +34,7 @@ CASCADE_OWNED_COLUMNS = {
     ("article_tokenization_cache", "article_id"),
     ("article_topic_map", "article_id"),
     ("article_url_keyword_map", "article_id"),
+    ("content_trust", "article_id"),
     ("difficulty_lingo_rank", "article_id"),
     ("evergreen_impression", "article_id"),
     ("grammar_correction_log", "article_id"),
@@ -69,6 +70,13 @@ def test_no_column_is_both_protecting_and_cascading():
 
 
 
+# Disposable children of owned rows that cascade with their parent when the
+# article is pruned (each has ON DELETE CASCADE on its FK to the owned row).
+CASCADE_INTO_OWNED_ROWS = {
+    ("content_trust_user_signal", "content_trust_id", "content_trust"),
+}
+
+
 def test_every_foreign_key_into_a_row_the_article_owns_has_a_pruning_decision():
     owned_tables = {table for table, _ in CASCADE_OWNED_COLUMNS if table != "article"}
     into_owned_rows = {
@@ -78,11 +86,12 @@ def test_every_foreign_key_into_a_row_the_article_owns_has_a_pruning_decision():
         if foreign_key.column.table.name in owned_tables
     }
 
-    undecided = into_owned_rows - set(PROTECTING_VIA_OWNED_ROWS)
+    undecided = into_owned_rows - set(PROTECTING_VIA_OWNED_ROWS) - CASCADE_INTO_OWNED_ROWS
 
     assert not undecided, (
         f"{sorted(undecided)} point at rows that are deleted with their article. "
-        "If their rows keep the article alive, add them to PROTECTING_VIA_OWNED_ROWS."
+        "If their rows keep the article alive, add them to PROTECTING_VIA_OWNED_ROWS; "
+        "if they cascade with the owned row, add them to CASCADE_INTO_OWNED_ROWS."
     )
 
 
@@ -127,3 +136,23 @@ class ContextsInOwnedRowsKeepTheirArticle(ModelTestMixIn, TestCase):
         db.session.commit()
 
         assert fragment.article_id in articles_with_contexts_in_owned_rows(db.session)
+
+    def test_a_content_report_keeps_its_article_and_ignores_non_article_reports(self):
+        from zeeguu.core.llm_services.content_trust_service import ContentTrustService
+        from zeeguu.core.model.example_sentence import ExampleSentence
+
+        reported = ArticleRule().article
+        unreported = ArticleRule().article
+        example = ExampleSentence("one", self.user.learned_language, self._bookmark().user_word.meaning)
+        db.session.add(example)
+        db.session.commit()
+
+        ContentTrustService.record_report(db.session, reported, self.user, "broken")
+        ContentTrustService.record_report(db.session, example, self.user, "bad example")
+        db.session.commit()
+
+        kept = articles_with_contexts_in_owned_rows(db.session)
+
+        assert reported.id in kept
+        assert unreported.id not in kept
+        assert None not in kept

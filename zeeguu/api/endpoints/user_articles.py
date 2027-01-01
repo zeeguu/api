@@ -14,7 +14,7 @@ from zeeguu.core.model import (
     Article,
     PersonalCopy,
     User,
-    UserArticleBrokenReport,
+    UserContentBrokenReport,
     Language,
     UserLanguage,
 )
@@ -122,10 +122,9 @@ def user_articles_recommended(count: int = 15, page: int = 0):
     articles_to_exclude.extend(hidden_article_ids)
 
     # Exclude articles that the user has reported as broken
-    user_reported_articles = UserArticleBrokenReport.query.filter_by(
-        user_id=user.id
-    ).all()
-    reported_article_ids = [report.article_id for report in user_reported_articles]
+    reported_article_ids = UserContentBrokenReport.reported_ids_for_user(
+        db_session, user, Article
+    )
     articles_to_exclude.extend(reported_article_ids)
 
     # Remove duplicates from the exclusion list

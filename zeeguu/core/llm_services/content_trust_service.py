@@ -97,13 +97,14 @@ class ContentTrustService:
 
     @classmethod
     def record_report(cls, session, artifact, user, reason=None):
-        """The user reported a problem with the artifact. Counts once per user."""
+        """The user reported a problem with the artifact. Counts once per user.
+        Returns the artifact's ContentTrust row."""
         trust = _trust_row(session, artifact)
         report = UserContentBrokenReport(
             user_id=user.id, content_trust_id=trust.id, reason=reason
         )
         if not _add_unless_there(session, report):
-            return
+            return trust
         _retract_clean_use(session, trust, user)
         trust.report_count += 1
         by_teacher = user.isTeacher()
@@ -115,6 +116,7 @@ class ContentTrustService:
         ):
             trust.state = ContentTrust.REJECTED
             trust.rejected_reason = trust.rejected_reason or reason
+        return trust
 
     @classmethod
     def record_rejected(cls, session, artifact, reason):

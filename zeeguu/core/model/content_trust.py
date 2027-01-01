@@ -38,12 +38,19 @@ class ContentTrust(db.Model):
     # Artifact table name -> nullable UNIQUE FK column on ContentTrust.
     _FK_BY_TABLE = {
         "example_sentence": "example_sentence_id",
+        "article": "article_id",
     }
 
     id = db.Column(db.Integer, primary_key=True)
     example_sentence_id = db.Column(
         db.Integer,
         db.ForeignKey("example_sentence.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=True,
+    )
+    article_id = db.Column(
+        db.Integer,
+        db.ForeignKey("article.id", ondelete="CASCADE"),
         unique=True,
         nullable=True,
     )

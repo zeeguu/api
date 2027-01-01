@@ -1,6 +1,7 @@
 import flask
 from flask import request
-from zeeguu.core.model import Article, Language, User, Topic, UserArticle, UserArticleBrokenReport
+from zeeguu.core.model import Article, Language, User, Topic, UserArticle, UserContentBrokenReport
+from zeeguu.core.llm_services.content_trust_service import REJECT_AT_REPORTS
 from zeeguu.core.model.article_topic_user_feedback import ArticleTopicUserFeedback
 from zeeguu.api.utils.json_result import json_result
 from zeeguu.api.utils.abort_handling import make_error
@@ -968,18 +969,15 @@ def report_broken_article():
 
     try:
         # Create report (automatically marks as broken if threshold reached)
-        report, was_marked = UserArticleBrokenReport.create(
+        trust, was_marked = UserContentBrokenReport.report_article(
             db_session, user, article, reason
         )
 
-        # Get total report count
-        total_reports = UserArticleBrokenReport.count_for_article(db_session, article)
-
         return json_result({
             "status": "success",
-            "total_reports": total_reports,
+            "total_reports": trust.report_count,
             "marked_as_broken": was_marked,
-            "threshold": 2,  # USER_REPORT_THRESHOLD
+            "threshold": REJECT_AT_REPORTS,
             "is_teacher": user.isTeacher()
         })
 
@@ -1010,7 +1008,7 @@ def get_article_broken_reports(article_id):
     if not article:
         flask.abort(404, "Article not found")
 
-    reports = UserArticleBrokenReport.all_for_article(db_session, article)
+    reports = UserContentBrokenReport.all_for_artifact(db_session, article)
 
     return json_result({
         "article_id": article_id,

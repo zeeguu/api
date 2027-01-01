@@ -41,7 +41,7 @@ from sqlalchemy.orm import load_only, selectinload
 
 from zeeguu.core.elastic.elastic_query_builder import build_elastic_search_query
 from zeeguu.core.elastic.settings import ES_CONN_STRING, ES_ZINDEX
-from zeeguu.core.model import Article, UserArticle, UserArticleBrokenReport
+from zeeguu.core.model import Article, UserArticle, UserContentBrokenReport
 from zeeguu.core.model.article_classification import ArticleClassification
 from zeeguu.core.model.article_topic_map import ArticleTopicMap
 from zeeguu.core.model.db import db
@@ -158,12 +158,9 @@ def _excluded_article_ids(user):
         .filter(or_(UserArticle.opened.isnot(None), UserArticle.hidden.isnot(None)))
         .all()
     )
-    reported = (
-        db.session.query(UserArticleBrokenReport.article_id)
-        .filter(UserArticleBrokenReport.user_id == user.id)
-        .all()
+    excluded = set(
+        UserContentBrokenReport.reported_ids_for_user(db.session, user, Article)
     )
-    excluded = {row[0] for row in reported}
     for article_id, parent_id in opened_or_hidden:
         excluded.add(article_id)
         if parent_id:
