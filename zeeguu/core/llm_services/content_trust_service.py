@@ -1,8 +1,9 @@
 """
 What a signal about a generated artifact does to its trust (ContentTrust).
 
-Works on a row of any model with an integer `id`. Trust is kept as log-odds: independent signals add up, and the probability that the artifact is
-good is 1 / (1 + e^-log_odds).
+Works on any model registered in ContentTrust (one nullable UNIQUE FK per
+artifact type). Trust is kept as log-odds: independent signals add up, and the
+probability that the artifact is good is 1 / (1 + e^-log_odds).
 
 | Signal                       | log_odds      | State                                    |
 |------------------------------|---------------|------------------------------------------|
@@ -144,7 +145,7 @@ def _locked_trust(session, artifact):
     trust = find_or_create(
         session,
         ContentTrust,
-        dict(content_type=artifact.__tablename__, content_id=artifact.id),
+        ContentTrust.lookup_key(artifact),
         lambda: ContentTrust(artifact),
     )
     return (

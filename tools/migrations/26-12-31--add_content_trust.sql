@@ -1,11 +1,13 @@
 -- How far a generated artifact has proven itself (ContentTrust): checks
 -- passed, learners who used it without complaint, confirmations, reports.
 -- One row per artifact, created at its first signal; no backfill, and no change
--- to the content tables: content_type is the artifact's table, content_id its id.
+-- to the content tables. Each trusted artifact type gets a nullable UNIQUE
+-- foreign key with ON DELETE CASCADE (MySQL allows multiple NULLs in a UNIQUE
+-- key), so deleting an artifact in SQL or ORM cleans up its trust, signals,
+-- and reports automatically.
 CREATE TABLE content_trust (
     id INT(11) NOT NULL AUTO_INCREMENT,
-    content_type VARCHAR(64) NOT NULL,
-    content_id INT(11) NOT NULL,
+    example_sentence_id INT(11) NULL,
     state ENUM('unverified', 'auto_verified', 'accepted', 'confirmed', 'rejected')
         NOT NULL DEFAULT 'unverified',
     log_odds FLOAT NOT NULL DEFAULT 0
@@ -15,7 +17,9 @@ CREATE TABLE content_trust (
     rejected_reason TEXT,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_content_trust_content (content_type, content_id)
+    UNIQUE KEY uq_content_trust_example_sentence (example_sentence_id),
+    CONSTRAINT fk_content_trust_example_sentence FOREIGN KEY (example_sentence_id)
+        REFERENCES example_sentence (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 -- Each user counts once per kind of signal.
