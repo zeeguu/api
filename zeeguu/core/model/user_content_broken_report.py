@@ -74,7 +74,7 @@ class UserContentBrokenReport(db.Model):
         # report_count, log_odds, and state on the article's ContentTrust row.
         trust = ContentTrustService.record_report(session, article, user, reason)
 
-        # Keep legacy article.broken in sync until article feeds filter on ContentTrust.
+        # Article feeds and search still filter on article.broken (not ContentTrust yet).
         was_marked = False
         if trust.state == ContentTrust.REJECTED:
             existing_mark = ArticleBrokenMap.query.filter(
