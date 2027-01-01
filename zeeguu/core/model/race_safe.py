@@ -63,3 +63,47 @@ def find_or_create_and_report(session, cls, filters: dict, make, commit=False):
     if commit:
         session.commit()
     return new, True
+
+
+def find_or_create_for_update(session, cls, filters: dict, make):
+    """
+    The row of `cls` matching `filters`, created with `make()` if there is none,
+    returned locked exclusively (`SELECT ... FOR UPDATE`) for read-modify-write
+    until the caller commits.
+
+    Never locks before the row exists (avoiding InnoDB gap-lock deadlocks when
+    two requests insert at once), and recovers from a concurrent insert with an
+    exclusive lock directly (avoiding S->X lock-upgrade deadlocks). Flushes
+    pending session changes first and uses `populate_existing()` so the returned
+    row reflects both earlier uncommitted edits in this transaction and the
+    latest committed values under MySQL REPEATABLE READ. Does not commit.
+    (SQLite ignores FOR UPDATE; tests don't race.)
+    """
+    session.flush()
+    if session.query(cls).filter_by(**filters).one_or_none() is not None:
+        locked = (
+            session.query(cls)
+            .filter_by(**filters)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
+        if locked is not None:
+            return locked
+
+    try:
+        with session.begin_nested():
+            new = make()
+            session.add(new)
+        return new
+    except IntegrityError:
+        winner = (
+            session.query(cls)
+            .filter_by(**filters)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
+        if winner is None:
+            raise
+        return winner

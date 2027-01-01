@@ -7,7 +7,11 @@ from sqlalchemy.orm import Query
 
 from zeeguu.core.model.article_summary_context import ArticleSummaryContext
 from zeeguu.core.model.db import db
-from zeeguu.core.model.race_safe import find_or_create, find_or_create_and_report
+from zeeguu.core.model.race_safe import (
+    find_or_create,
+    find_or_create_and_report,
+    find_or_create_for_update,
+)
 from zeeguu.core.test.model_test_mixin import ModelTestMixIn
 from zeeguu.core.test.rules.article_rule import ArticleRule
 from zeeguu.core.test.rules.bookmark_rule import BookmarkRule
@@ -147,6 +151,67 @@ class RaceSafeFindOrCreateTest(ModelTestMixIn):
             )
         session.commit()
 
+        assert self._count() == 1
+        session.refresh(self.article)
+        assert self.article.title == "changed by the caller"
+
+    def test_for_update_creates_without_locking_missing_row_then_locks_existing(self):
+        lock_calls = []
+        real_with_for_update = Query.with_for_update
+
+        def spy_with_for_update(query, **kwargs):
+            lock_calls.append(kwargs)
+            return real_with_for_update(query, **kwargs)
+
+        with mock.patch.object(Query, "with_for_update", spy_with_for_update):
+            created = find_or_create_for_update(
+                session, ArticleSummaryContext, self.filters, self._make
+            )
+            assert created.id is not None
+            assert lock_calls == []  # never FOR UPDATE on a missing row
+
+            make = mock.Mock()
+            locked = find_or_create_for_update(
+                session, ArticleSummaryContext, self.filters, make
+            )
+            assert locked is created
+            make.assert_not_called()
+            assert lock_calls == [{}]  # exclusive lock (read=False)
+
+    def test_for_update_losing_the_insert_race_locks_exclusively_and_keeps_caller_work(self):
+        winner = self._make()
+        session.add(winner)
+        session.commit()
+        winner_id = winner.id
+
+        self.article.title = "changed by the caller"
+
+        real_one_or_none = Query.one_or_none
+        real_with_for_update = Query.with_for_update
+        lookups = []
+        lock_calls = []
+
+        def first_lookup_misses(query):
+            lookups.append(query)
+            if len(lookups) == 1:
+                return None
+            return real_one_or_none(query)
+
+        def spy_with_for_update(query, **kwargs):
+            lock_calls.append(kwargs)
+            return real_with_for_update(query, **kwargs)
+
+        with (
+            mock.patch.object(Query, "one_or_none", first_lookup_misses),
+            mock.patch.object(Query, "with_for_update", spy_with_for_update),
+        ):
+            loser = find_or_create_for_update(
+                session, ArticleSummaryContext, self.filters, self._make
+            )
+        session.commit()
+
+        assert loser.id == winner_id
+        assert lock_calls == [{}]  # exclusive lock directly (no S->X upgrade)
         assert self._count() == 1
         session.refresh(self.article)
         assert self.article.title == "changed by the caller"
