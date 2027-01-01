@@ -25,7 +25,7 @@ soon, and never hold it across an LLM call.
 import sqlalchemy
 
 from zeeguu.core.model.content_trust import ContentTrust, ContentTrustUserSignal
-from zeeguu.core.model.race_safe import find_or_create
+from zeeguu.core.model.race_safe import find_or_create_for_update
 from zeeguu.core.model.user_content_broken_report import UserContentBrokenReport
 
 MIN_LOG_ODDS, MAX_LOG_ODDS = -10.0, 10.0
@@ -135,25 +135,10 @@ def _clean_use_weight(user):
 
 
 def _locked_trust(session, artifact):
-    """
-    The artifact's trust row, created if it has none, locked until the caller
-    commits. Artifacts are shared across learners, so two requests can change
-    one row at once; without the lock one of the two updates would be lost.
-    (SQLite ignores FOR UPDATE; tests don't race.)
-    """
-    session.flush()  # a new artifact needs its id, and the read below refreshes the row
-    trust = find_or_create(
-        session,
-        ContentTrust,
-        ContentTrust.lookup_key(artifact),
-        lambda: ContentTrust(artifact),
-    )
-    return (
-        session.query(ContentTrust)
-        .filter(ContentTrust.id == trust.id)
-        .populate_existing()
-        .with_for_update()
-        .one()
+    """The artifact's trust row, created if it has none, locked until commit."""
+    session.flush()  # a new artifact needs its id before building lookup_key
+    return find_or_create_for_update(
+        session, ContentTrust, ContentTrust.lookup_key(artifact), lambda: ContentTrust(artifact)
     )
 
 
