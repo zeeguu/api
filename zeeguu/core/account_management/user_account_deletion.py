@@ -49,7 +49,8 @@ from zeeguu.core.model.article_title_context import ArticleTitleContext
 from zeeguu.core.model.video_caption_context import VideoCaptionContext
 from zeeguu.core.model.video_title_context import VideoTitleContext
 from zeeguu.core.model.translation_search import TranslationSearch
-from zeeguu.core.model.user_article_broken_report import UserArticleBrokenReport
+from zeeguu.core.model.content_trust import ContentTrustUserSignal
+from zeeguu.core.model.user_content_broken_report import UserContentBrokenReport
 from zeeguu.core.model.article_topic_user_feedback import ArticleTopicUserFeedback
 from zeeguu.core.model.user_language import UserLanguage
 from zeeguu.core.model.user_video import UserVideo
@@ -83,7 +84,8 @@ bookmark_context_tables = [
 
 tables_to_modify = [
     TranslationSearch,
-    UserArticleBrokenReport,
+    ContentTrustUserSignal,
+    UserContentBrokenReport,
     ArticleTopicUserFeedback,
     UserLanguage,
     UserVideo,

@@ -74,7 +74,6 @@ POLICIES = {
     ("translation_search", "user_id"): MOVE,
     ("user_activity_data", "user_id"): MOVE,
     ("user_article", "user_id"): MOVE,
-    ("user_article_broken_report", "user_id"): MOVE,
     ("user_avatar", "user_id"): MOVE,
     ("user_badge", "user_id"): MOVE,
     ("user_badge_progress", "user_id"): MOVE,

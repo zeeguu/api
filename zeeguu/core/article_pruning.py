@@ -79,7 +79,6 @@ PROTECTING_TABLES = [
     "cohort_article_map",
     "user_activity_data",
     "article_topic_user_feedback",
-    "user_article_broken_report",
     "article_summary_context",
     "article_title_context",
     "article_difficulty_feedback",
