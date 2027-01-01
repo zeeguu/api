@@ -59,7 +59,7 @@ class ContentTrustServiceTest(_WithExamples):
     def test_an_automated_check_verifies(self):
         Trust.record_auto_verified(session, self.example)
         self._assert("auto_verified", 0.8)
-        self.assertAlmostEqual(self._trust().good_quality_probability, 0.69, places=2)
+        self.assertAlmostEqual(self._trust().p_good, 0.69, places=2)
 
     def test_three_learners_accept(self):
         for _ in range(2):
