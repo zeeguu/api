@@ -78,7 +78,7 @@ class UserReadingSession(db.Model):
 
     @staticmethod
     def _create_new_session(
-        db_session, user_id, article_id, current_time=datetime.now()
+        db_session, user_id, article_id, current_time=None
     ):
         """
          Creates a new reading session

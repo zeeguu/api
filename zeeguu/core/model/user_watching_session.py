@@ -67,7 +67,7 @@ class UserWatchingSession(db.Model):
         return cls.query.filter(cls.id == session_id).one()
 
     @classmethod
-    def _create_new_session(db_session, user_id, video_id, current_time=datetime.now()):
+    def _create_new_session(db_session, user_id, video_id, current_time=None):
         watching_session = UserWatchingSession(user_id, video_id, current_time)
         db_session.add(watching_session)
         db_session.commit()
