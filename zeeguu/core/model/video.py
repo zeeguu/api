@@ -65,7 +65,7 @@ class Video(db.Model):
         duration,
         language,
         broken=0,
-        crawled_at=datetime.now(),
+        crawled_at=None,
     ):
         self.video_unique_key = video_unique_key
         self.title = title
@@ -77,7 +77,7 @@ class Video(db.Model):
         self.duration = duration
         self.language = language
         self.broken = broken
-        self.crawled_at = crawled_at
+        self.crawled_at = crawled_at or datetime.now()
 
     def __repr__(self):
         return f"<Video title: {self.title} unique_key: {self.video_unique_key}>"
